@@ -9,6 +9,21 @@
 # One-click alternative: run a pipeline on main with CRAM_BUMP_PART=patch|minor|major
 # and play `cram:bump`, which bumps the version files, commits, tags and pushes.
 include:
+  # Run the Protector build `.protector/stack.nix` pins: bump its protector
+  # `rev` and `version` here together, to a short SHA published under
+  # `packages/generic/protector`.
+  - component: $CI_SERVER_FQDN/slopkit/protector/check@main
+    inputs:
+      stage: check
+      gate: ci
+      version: "540841b1"
+  - project: "slopkit/agency"
+    ref: "main"
+    file: "/templates/gitlab-ci/agentic.yml"
+    inputs:
+      node_image: "node:26"
+      agency_ref: "main"
+      agency_project: "slopkit/agency"
   - component: $CI_SERVER_FQDN/slopkit/push/deploy@main
     inputs:
       deploy_nix: deploy.nix
@@ -35,10 +50,12 @@ default:
     when: [runner_system_failure, scheduler_failure]
 
 stages:
+  - sync
   - check
   - build
   - deploy
   - release
+  - maintenance
 
 # Rust jobs run on the NixOS shell runners (discworld, agentix: both tagged
 # `nix`). scripts/ci.sh enters a pinned Nix shell and keeps Cargo's home and
@@ -130,3 +147,9 @@ gitlab:release:
         - name: community-linux-amd64
           url: $CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/community/$RELEASE_VERSION/community-linux-amd64
           link_type: package
+
+# Run Protector's check on the Nix runner, as slopkit/cram does: the Execution
+# Shell is substituted from cache.slopkit.dev, which other runners cannot use.
+protector:check:
+  tags:
+    - nix
