@@ -14,7 +14,7 @@ use topcoat::{
 
 use super::{Answer, allow, error, json_body, member, ok, try_answer};
 use crate::{
-    access::{Facts, access},
+    access::{Access, Facts, access, rule::SUGGESTION_CAP},
     analytics::{self, Event, SuggestionCreated},
     app::suggestions::{
         READ_SUGGESTIONS,
@@ -120,12 +120,33 @@ struct NewSuggestion {
     projects: Vec<String>,
 }
 
+/// Whether the actor could write a Suggestion but for the cap: allowed with
+/// none written, refused with `count`.
+fn capped(access: &Access, count: i64) -> bool {
+    access.allows(WRITE_SUGGESTION, &written(0))
+        && !access.allows(WRITE_SUGGESTION, &written(count))
+}
+
+fn limit_reached() -> Answer {
+    error(
+        StatusCode::FORBIDDEN,
+        format!(
+            "The suggestion limit is reached: a Member writes at most {SUGGESTION_CAP}, deleted ones included."
+        ),
+    )
+}
+
 #[route(POST)]
 async fn create(cx: &Cx, bytes: Bytes) -> Result<Answer> {
     let me = try_answer!(member(cx).await?);
     let input: NewSuggestion = try_answer!(json_body(&bytes));
     let pool = db(cx);
     let count = suggestion::written_by(pool, me.id).await?;
+    // The cap is a Rule of the Member's grant, not a missing scope: say so
+    // instead of the generic "this API key may not do this".
+    if capped(access(cx).await?, count) {
+        return Ok(limit_reached());
+    }
     try_answer!(allow(cx, WRITE_SUGGESTION, &written(count)).await?);
     let draft = Draft {
         title: input.title,
@@ -144,10 +165,7 @@ async fn create(cx: &Cx, bytes: Bytes) -> Result<Answer> {
     let access = access(cx).await?;
     let decide = |n| access.allows(WRITE_SUGGESTION, &written(n));
     let Some(id) = suggestion::create(pool, me.id, &valid, decide).await? else {
-        return Ok(error(
-            StatusCode::FORBIDDEN,
-            "The suggestion limit is reached: a Member writes at most three.",
-        ));
+        return Ok(limit_reached());
     };
     let created = SuggestionCreated {
         suggestion_id: id,
