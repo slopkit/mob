@@ -313,13 +313,17 @@ mod tests {
             .await;
             assert_eq!(status, 201, "{json}");
         }
-        // A Member writes at most three; the key does not change that.
+        // A Member writes at most three; the key does not change that, and
+        // the answer names the cap rather than blaming the key.
         let (status, json) = send(
             &router,
             call("POST", "/api/v1/suggestions", Some(&token), Some(WRITE)),
         )
         .await;
         assert_eq!(status, 403, "{json}");
+        let message = json["error"].as_str().unwrap();
+        assert!(message.contains("suggestion limit is reached"), "{json}");
+        assert!(!message.contains("API key may not"), "{json}");
     }
 
     #[sqlx::test]

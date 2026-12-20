@@ -27,6 +27,10 @@ its section here before it is pushed (CI checks).
 - The API keys link moved into the left menu of the account settings.
 - Mob's Project links to its own site, mob.slopkit.dev.
 
+### Fixed
+
+- Writing a Suggestion through the API after the three-Suggestion cap now answers that the limit is reached (deleted Suggestions count), instead of saying the API key may not do this.
+
 ## [0.1.1] - 2026-12-06
 
 ### Fixed
