@@ -82,6 +82,7 @@ pub struct S3 {
 
 impl S3 {
     pub fn new(config: &S3Config) -> anyhow::Result<Self> {
+        slopkit_analytics::ensure_crypto_provider();
         Ok(Self {
             bucket: Bucket::new(
                 config.endpoint.clone(),

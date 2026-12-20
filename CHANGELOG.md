@@ -26,6 +26,7 @@ its section here before it is pushed (CI checks).
 - Wherever the hub names a Project (under Suggestions, on the Roadmap, in the Changelog, in Chat, in the product menu and the footer), the name has its logo on the left and is written in its brand colour.
 - The API keys link moved into the left menu of the account settings.
 - Mob's Project links to its own site, mob.slopkit.dev.
+- HTTPS goes through rustls on ring instead of aws-lc. Certificates are still checked against the system's CA bundle, as before.
 
 ## [0.1.1] - 2026-12-06
 

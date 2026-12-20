@@ -48,6 +48,7 @@ pub struct ClerkApi {
 
 impl ClerkApi {
     pub fn new(config: &ClerkConfig) -> Self {
+        slopkit_analytics::ensure_crypto_provider();
         let clerk = Clerk::new(ClerkConfiguration::new(config.secret_key.clone()));
         Self {
             jwks: MemoryCacheJwksProvider::new(clerk.clone()),

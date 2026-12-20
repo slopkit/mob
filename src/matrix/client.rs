@@ -165,6 +165,7 @@ impl Client {
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
+        slopkit_analytics::ensure_crypto_provider();
         Self {
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(15))
