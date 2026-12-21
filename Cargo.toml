@@ -13,15 +13,20 @@ async-trait = "0.1"
 bytes = "1"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
-clerk-rs = "0.5"
+# No default features: its `rustls-tls` turns on reqwest's `rustls`, which
+# pulls aws-lc. clerk-rs gets TLS from the reqwest features below.
+clerk-rs = { version = "0.5", default-features = false }
 hmac = "0.12"
 # Uploads (src/upload): decoded, checked and re-encoded, which drops EXIF and
 # every other metadata chunk.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 jsonwebtoken = "9"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-# The Matrix Client-Server API (src/matrix). Same TLS stack as clerk-rs.
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+# The Matrix Client-Server API (src/matrix), changelog feeds, S3 uploads, and
+# clerk-rs. rustls on ring with the OS trust store (rustls-platform-verifier);
+# `rustls-no-provider` needs ring installed before a client is built:
+# `slopkit_analytics::ensure_crypto_provider()` (main and every constructor).
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 # Signs S3 requests for the Push bucket; reqwest sends them.
 rusty-s3 = "0.12"
 serde_json = "1"
@@ -31,7 +36,7 @@ url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
 serde = { version = "1", features = ["derive"] }
 # Product analytics (src/analytics.rs): events to the SlopKit collector.
-slopkit-analytics = { git = "https://gitlab.techtailors.net/slopkit/analytics.git", rev = "8e7d1594911ba7ec6e994548f892012d392fb201" }
+slopkit-analytics = { git = "https://gitlab.techtailors.net/slopkit/analytics.git", rev = "bc9201af5b1c893bb1513f9d08cc066f339bb0fb" }
 slopkit-ui = { git = "https://gitlab.techtailors.net/slopkit/ui.git" }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "chrono", "uuid", "json"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "sync"] }

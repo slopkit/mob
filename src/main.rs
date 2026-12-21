@@ -18,6 +18,8 @@ use topcoat::asset::AssetBundle;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // reqwest is built with `rustls-no-provider`: ring, before any client.
+    slopkit_analytics::ensure_crypto_provider();
     if let Some(arg) = std::env::args().nth(1) {
         match arg.as_str() {
             "--version" | "-V" => {

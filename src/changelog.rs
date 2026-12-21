@@ -151,6 +151,7 @@ pub struct Http(reqwest::Client);
 
 impl Http {
     pub fn new() -> anyhow::Result<Self> {
+        slopkit_analytics::ensure_crypto_provider();
         Ok(Self(
             reqwest::Client::builder()
                 .user_agent("slopkit-community-hub (changelogs)")
@@ -939,5 +940,25 @@ pub mod tests {
             "sources this fake GitLab doesn't serve are recorded"
         );
         assert_eq!(projects_with_releases(&pool).await.unwrap().len(), 2);
+    }
+
+    /// reqwest has no crypto provider of its own (`rustls-no-provider`): the
+    /// fetcher installs ring, so it builds without going through `main`.
+    #[test]
+    fn http_builds_without_main() {
+        Http::new().unwrap();
+    }
+
+    /// One real HTTPS request: ring plus the OS trust store must verify a
+    /// public certificate. Needs network: `cargo test -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs network"]
+    async fn http_verifies_a_public_certificate() {
+        let fetched = Http::new()
+            .unwrap()
+            .get("https://community.slopkit.dev/health", None, None)
+            .await
+            .unwrap();
+        assert!(matches!(fetched, Fetched::Body { .. }));
     }
 }
