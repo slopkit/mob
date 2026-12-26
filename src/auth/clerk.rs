@@ -54,6 +54,18 @@ impl ClerkConfig {
         format!("https://{}", self.frontend_api)
     }
 
+    /// `https://` URL of the instance's Account Portal, where Clerk hosts the
+    /// OAuth consent page, without a trailing slash.
+    pub fn account_portal_url(&self) -> String {
+        let host = if let Some(slug) = self.frontend_api.strip_suffix(".clerk.accounts.dev") {
+            format!("{slug}.accounts.dev")
+        } else {
+            let domain = self.frontend_api.strip_prefix("clerk.");
+            format!("accounts.{}", domain.unwrap_or(&self.frontend_api))
+        };
+        format!("https://{host}")
+    }
+
     /// The name clerk-js gives cookie `name` for this instance.
     pub fn suffixed(&self, name: &str) -> String {
         format!("{name}_{}", self.cookie_suffix)
@@ -116,6 +128,18 @@ mod tests {
         let (kind, host) = parse_publishable_key(&key).unwrap();
         assert_eq!(kind, InstanceKind::Production);
         assert_eq!(host, "clerk.slopkit.dev");
+    }
+
+    #[test]
+    fn the_account_portal_sits_next_to_the_frontend_api() {
+        let live = format!("pk_live_{}", STANDARD.encode("clerk.slopkit.dev$"));
+        for (key, portal) in [
+            (live.as_str(), "https://accounts.slopkit.dev"),
+            (DEV_KEY, "https://factual-liger-6530.accounts.dev"),
+        ] {
+            let config = ClerkConfig::new(key, "sk_test_x", None).unwrap();
+            assert_eq!(config.account_portal_url(), portal);
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ use topcoat::{
     view::{Child, View, attributes, component, view},
 };
 
+use crate::auth::clerk::ClerkConfig;
 use crate::components::{
     vk_alert::{VkAlertVariant, vk_alert},
     vk_button::{VkButtonSize, VkButtonVariant, vk_button},
@@ -28,30 +29,35 @@ pub struct AuthQuery {
 /// The query of the request, or an empty one when it does not parse.
 ///
 /// Besides same-site paths, an auth screen may return to the Clerk instance's
-/// own `/oauth/authorize`: Clerk sends people here (its `paths.sign_in`) when
-/// another app, such as the Matrix web chat, signs in through Clerk as an
-/// OAuth provider, and the authorization continues once they are signed in.
+/// own OAuth pages: Clerk sends people here (its `paths.sign_in`) when another
+/// app, such as the Matrix web chat, signs in through Clerk as an OAuth
+/// provider, and the authorization continues once they are signed in.
 pub fn auth_query(cx: &Cx) -> (String, Option<String>) {
-    let frontend_api = context::<crate::config::Config>(cx)
-        .clerk
-        .frontend_api_url();
+    let clerk = &context::<crate::config::Config>(cx).clerk;
     match query_params::<AuthQuery>(cx) {
         Ok(query) => (
-            auth_next(query.redirect_url.as_deref(), &frontend_api),
+            auth_next(query.redirect_url.as_deref(), clerk),
             query.email.clone(),
         ),
         Err(_) => ("/".to_owned(), None),
     }
 }
 
-/// [`safe_next`], plus `<frontend_api>/oauth/authorize?…` exactly, or its
-/// `/oauth/authorize/continue?…`, which is where Clerk actually sends people.
-pub fn auth_next(next: Option<&str>, frontend_api: &str) -> String {
+/// [`safe_next`], plus exactly the pages Clerk sends people from:
+/// `/oauth/authorize?…` and `/oauth/authorize/continue?…` on the Frontend API,
+/// and `/oauth-consent?…` on the Account Portal for an app that asks consent.
+pub fn auth_next(next: Option<&str>, clerk: &ClerkConfig) -> String {
+    let on = |url: &url::Url, base: String| {
+        url::Url::parse(&base).is_ok_and(|base| url.origin() == base.origin())
+    };
     if let Some(raw) = next
-        && let (Ok(url), Ok(api)) = (url::Url::parse(raw), url::Url::parse(frontend_api))
+        && let Ok(url) = url::Url::parse(raw)
         && url.scheme() == "https"
-        && url.origin() == api.origin()
-        && matches!(url.path(), "/oauth/authorize" | "/oauth/authorize/continue")
+        && match url.path() {
+            "/oauth/authorize" | "/oauth/authorize/continue" => on(&url, clerk.frontend_api_url()),
+            "/oauth-consent" => on(&url, clerk.account_portal_url()),
+            _ => false,
+        }
         && url.username().is_empty()
         && url.password().is_none()
         && !raw.contains(['\r', '\n'])
@@ -222,8 +228,9 @@ mod tests {
     }
 
     #[test]
-    fn auth_next_allows_only_the_instances_oauth_authorize() {
-        let api = "https://clerk.slopkit.dev";
+    fn auth_next_allows_only_the_instances_oauth_pages() {
+        // base64 of `clerk.slopkit.dev$`
+        let api = &ClerkConfig::new("pk_live_Y2xlcmsuc2xvcGtpdC5kZXYk", "sk_live_x", None).unwrap();
         let authorize = "https://clerk.slopkit.dev/oauth/authorize?client_id=abc&redirect_uri=https%3A%2F%2Fmatrix.slopkit.dev%2Fcb&state=x";
         assert_eq!(auth_next(Some(authorize), api), authorize);
         let cont = "https://clerk.slopkit.dev/oauth/authorize/continue?client_id=abc&state=x";
@@ -257,6 +264,22 @@ mod tests {
             "/"
         );
         assert_eq!(auth_next(None, api), "/");
+
+        let consent = "https://accounts.slopkit.dev/oauth-consent?client_id=abc&redirect_uri=https%3A%2F%2Froast.slopkit.dev%2Fdemo%2Fauth%2Fcallback&state=x";
+        assert_eq!(auth_next(Some(consent), api), consent);
+        for other in [
+            "http://accounts.slopkit.dev/oauth-consent",
+            "https://accounts.slopkit.dev/user",
+            "https://accounts.slopkit.dev/oauth-consent/other",
+            "https://accounts.slopkit.dev/oauth/authorize",
+            "https://clerk.slopkit.dev/oauth-consent",
+            "https://roast.slopkit.dev/oauth-consent",
+            "https://accounts.slopkit.dev.evil.example/oauth-consent",
+            "https://accounts.slopkit.dev:8443/oauth-consent",
+            "https://user@accounts.slopkit.dev/oauth-consent",
+        ] {
+            assert_eq!(auth_next(Some(other), api), "/", "{other}");
+        }
     }
 
     #[test]
