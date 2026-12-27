@@ -17,6 +17,7 @@ its section here before it is pushed (CI checks).
 
 ### Changed
 
+- Counting page views no longer sets a cookie, and the visitor's IP address is not stored with them. Signing in still uses cookies.
 - The hub is called Mob: the header reads "slopkit / mob", and page titles, link previews and the product menu say Mob. The address stays community.slopkit.dev.
 - The product menu and the footer list Narc, Hoard, Gawk, Mem and Reftag, and the header and footer link to Mob's source on GitHub.
 - The product menu now opens with two larger links, each with its logo: slopkit.dev and Mob.

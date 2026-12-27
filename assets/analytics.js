@@ -4,8 +4,8 @@
 // ANALYTICS_WRITE_KEY; without JS nothing is sent.
 //
 // Clicks are off: a Click carries the clicked element's text, which here is
-// Members' names and Suggestion titles. Page views stay anonymous (the
-// cookie id), never tied to a Member.
+// Members' names and Suggestion titles. Page views use no cookies
+// and are never tied to a Member.
 (() => {
   const script = document.currentScript;
   const sdk = window.slopkit;

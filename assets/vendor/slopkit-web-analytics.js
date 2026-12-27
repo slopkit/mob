@@ -1,14 +1,16 @@
-// @slopkit/web-analytics 0.1.1, the IIFE build (dist/sdk.js) of
-// slopkit/analytics packages/web-analytics at 8e7d159.
+// @slopkit/web-analytics 0.2.0, the IIFE build (dist/sdk.js) of
+// slopkit/analytics packages/web-analytics at cd083eb.
 // Vendored so the hub serves it from its own assets. Rebuild with
 // `bun run build` in that package and copy dist/sdk.js here.
 (() => {
-  // ../analytics/dist/index.js
+  // packages/analytics/src/auth.ts
   function authorizationHeader(writeKey) {
     if (!writeKey)
       return {};
     return { authorization: `Basic ${btoa(`${writeKey}:`)}` };
   }
+
+  // packages/analytics/src/chunk.ts
   var encoder = new TextEncoder;
   function jsonByteLength(value) {
     return encoder.encode(JSON.stringify(value)).length;
@@ -30,6 +32,8 @@
       chunks.push(current);
     return chunks;
   }
+
+  // packages/analytics/src/lifecycle.ts
   function bindPageLifecycle(flushQuiet) {
     if (typeof document === "undefined" || typeof window === "undefined") {
       return () => {};
@@ -45,9 +49,12 @@
       window.removeEventListener("pagehide", flushQuiet);
     };
   }
+
+  // packages/analytics/src/types.ts
   var SINGLE_ITEM_MAX_BYTES = 32768;
   var EVENT_BATCH_MAX_BYTES = 4194304;
   var METRIC_BATCH_MAX_BYTES = 32768;
+  // packages/analytics/src/index.ts
   function trimHost(host) {
     return host.replace(/\/+$/, "");
   }
@@ -129,7 +136,9 @@
       timer = setInterval(flushQuiet, flushIntervalMs);
       timer.unref?.();
     }
-    const unbindPage = bindPageLifecycle(flushQuiet);
+    const unbindPage = bindPageLifecycle(() => {
+      flushOnce().catch(() => {});
+    });
     function close() {
       if (timer)
         clearInterval(timer);
@@ -178,7 +187,7 @@
     };
   }
 
-  // src/client.ts
+  // packages/web-analytics/src/client.ts
   function decorate(client, identity) {
     const events = {};
     for (const name of Object.keys(client.events)) {
@@ -192,7 +201,11 @@
           ...body,
           anonymousId: body.anonymousId ?? identity.anonymousId,
           ...body.userId || identity.userId ? { userId: body.userId ?? identity.userId } : {},
-          context: { ...identity.eventContext(), ...body.context }
+          context: {
+            ...identity.eventContext(),
+            ...body.anonymousId && body.anonymousId !== identity.anonymousId ? { anonymousIdScope: undefined } : {},
+            ...body.context
+          }
         });
       };
     }
@@ -223,7 +236,7 @@
     return { ...client, events, metrics };
   }
 
-  // src/host.ts
+  // packages/web-analytics/src/host.ts
   var scriptOrigin;
   function captureScriptOrigin(src) {
     if (!src)
@@ -238,39 +251,71 @@
       return scriptOrigin;
     throw new Error("host required");
   }
-  // package.json
+  // packages/web-analytics/package.json
   var package_default = {
     name: "@slopkit/web-analytics",
-    version: "0.1.1",
+    version: "0.2.0",
     description: "Browser analytics that wraps @slopkit/analytics",
     type: "module",
     license: "EUPL-1.2",
-    files: ["dist"],
+    files: [
+      "dist",
+      "src"
+    ],
     exports: {
       ".": {
+        bun: "./src/index.ts",
         types: "./dist/index.d.ts",
-        import: "./dist/index.js",
         default: "./dist/index.js"
       }
     },
     scripts: {
-      build: "rm -rf dist && bun build src/index.ts --outfile dist/index.js --target=browser --format=esm --quiet && bun build src/iife.ts --outfile dist/sdk.js --target=browser --format=iife --quiet && bun x tsc -p tsconfig.json",
+      build: "bun build src/index.ts --outfile dist/index.js --conditions bun --target=browser --format=esm --quiet && bun run --cwd ../.. build:sdk && tsc -p tsconfig.build.json",
       prepack: "bun run build"
     },
-    engines: { node: ">=18" },
+    engines: {
+      node: ">=18"
+    },
     publishConfig: {
       access: "public",
       registry: "https://gitlab.techtailors.net/api/v4/projects/slopkit%2Fanalytics/packages/npm/"
     },
     dependencies: {
       "@slopkit/analytics": "workspace:*"
-    },
-    devDependencies: {
-      typescript: "^5.9.2"
     }
   };
 
-  // src/cookies.ts
+  // packages/web-analytics/src/browser.ts
+  function browserSignals() {
+    if (typeof navigator === "undefined")
+      return {};
+    const n = navigator;
+    const out = {};
+    try {
+      const hints = n.userAgentData;
+      const brands = (hints?.brands ?? []).filter((b) => b.brand !== "Chromium" && !/not.?a.?brand/i.test(b.brand)).map((b) => `${b.brand}/${b.version}`);
+      if (brands.length > 0)
+        out.brands = brands;
+      if (hints?.mobile !== undefined)
+        out.mobile = hints.mobile;
+      if (hints?.platform)
+        out.platform = hints.platform;
+      if (n.brave)
+        out.brave = true;
+      if (n.maxTouchPoints)
+        out.touch = n.maxTouchPoints;
+      if (n.webdriver)
+        out.webdriver = true;
+      const media = typeof window === "undefined" ? undefined : window.matchMedia?.bind(window);
+      if (n.standalone || media?.("(display-mode: standalone)").matches)
+        out.standalone = true;
+      if (media)
+        out.dark = media("(prefers-color-scheme: dark)").matches;
+    } catch {}
+    return out;
+  }
+
+  // packages/web-analytics/src/cookies.ts
   function available() {
     return typeof document !== "undefined";
   }
@@ -301,8 +346,19 @@
       return { ok: false };
     }
   }
+  var cookieStore = { read: readCookie, write: writeCookie };
+  function memoryStore() {
+    const values = new Map;
+    return {
+      read: (name) => values.get(name),
+      write(name, value) {
+        values.set(name, value);
+        return { ok: true };
+      }
+    };
+  }
 
-  // src/identity.ts
+  // packages/web-analytics/src/identity.ts
   var ANONYMOUS_COOKIE = "sk_anonymous_id";
   var USER_COOKIE = "sk_user_id";
   var SESSION_COOKIE = "sk_session_started";
@@ -319,7 +375,7 @@
       return Math.floor(value).toString(16);
     });
   }
-  function pageContext() {
+  function pageContext(signals) {
     if (typeof location === "undefined" || typeof document === "undefined") {
       return {};
     }
@@ -346,6 +402,7 @@
       },
       ...Object.keys(campaign).length > 0 ? { campaign } : {},
       userAgent: typeof navigator === "undefined" ? undefined : navigator.userAgent,
+      ...Object.keys(signals).length > 0 ? { browser: signals } : {},
       locale: typeof navigator === "undefined" ? undefined : navigator.language,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       screen: typeof window === "undefined" ? undefined : {
@@ -356,16 +413,19 @@
       library: { name: "@slopkit/web-analytics", version: package_default.version }
     };
   }
-  function createIdentity() {
-    const storedAnonymousId = readCookie(ANONYMOUS_COOKIE);
+  function createIdentity(opts = {}) {
+    const useCookies = opts.cookies === true;
+    const store = useCookies ? cookieStore : memoryStore();
+    const storedAnonymousId = store.read(ANONYMOUS_COOKIE);
     const anonymousId = storedAnonymousId ?? uuid();
-    const anonymousWrite = storedAnonymousId ? { ok: true } : writeCookie(ANONYMOUS_COOKIE, anonymousId, { maxAge: YEAR });
-    const ephemeral = !anonymousWrite.ok;
+    const anonymousWrite = storedAnonymousId ? { ok: true } : store.write(ANONYMOUS_COOKIE, anonymousId, { maxAge: YEAR });
+    const ephemeral = !useCookies || !anonymousWrite.ok;
+    const signals = browserSignals();
     const now = Date.now();
-    const storedSession = Number(readCookie(SESSION_COOKIE));
+    const storedSession = Number(store.read(SESSION_COOKIE));
     let sessionStarted = Number.isFinite(storedSession) && now - storedSession <= SESSION_WINDOW ? storedSession : now;
-    writeCookie(SESSION_COOKIE, String(sessionStarted), { maxAge: SESSION_MAX_AGE });
-    let userId = readCookie(USER_COOKIE);
+    store.write(SESSION_COOKIE, String(sessionStarted), { maxAge: SESSION_MAX_AGE });
+    let userId = store.read(USER_COOKIE);
     const identity = {
       anonymousId,
       get userId() {
@@ -377,26 +437,27 @@
       ephemeral,
       touchSession() {
         const now = Date.now();
-        const rawStoredSession = readCookie(SESSION_COOKIE);
+        const rawStoredSession = store.read(SESSION_COOKIE);
         const storedSession = Number(rawStoredSession);
         if (!rawStoredSession || !Number.isFinite(storedSession) || now - storedSession > SESSION_WINDOW || now - sessionStarted > SESSION_WINDOW) {
           sessionStarted = now;
         } else {
           sessionStarted = storedSession;
         }
-        writeCookie(SESSION_COOKIE, String(sessionStarted), { maxAge: SESSION_MAX_AGE });
+        store.write(SESSION_COOKIE, String(sessionStarted), { maxAge: SESSION_MAX_AGE });
       },
       identify(nextUserId) {
         identity.setUserId(nextUserId);
       },
       setUserId(nextUserId) {
         userId = nextUserId;
-        writeCookie(USER_COOKIE, nextUserId, { maxAge: YEAR });
+        store.write(USER_COOKIE, nextUserId, { maxAge: YEAR });
       },
       eventContext() {
         return {
-          ...pageContext(),
-          ...ephemeral ? { anonymousIdScope: "page" } : {}
+          ...pageContext(signals),
+          ...ephemeral ? { anonymousIdScope: "page" } : {},
+          ...useCookies ? {} : { cookieless: true }
         };
       },
       metricAttributes() {
@@ -404,38 +465,82 @@
           anonymousId,
           path: typeof location === "undefined" ? undefined : new URL(location.href).pathname,
           ...userId ? { userId } : {},
-          ...ephemeral ? { anonymousIdScope: "page" } : {}
+          ...ephemeral ? { anonymousIdScope: "page" } : {},
+          ...useCookies ? {} : { cookieless: true }
         };
       }
     };
     return identity;
   }
 
-  // src/instrument/page.ts
+  // packages/web-analytics/src/instrument/page.ts
+  var TITLE_WAIT_MS = 5000;
+  var TITLE_FIRST_WAIT_MS = 1000;
+  var TITLE_POLL_MS = 50;
   var pageStartedAt = 0;
   function pageStartedAtMs() {
     return pageStartedAt;
   }
-  function bindPage(client, onPage) {
+  function bindPage(client, eventContext, onPage) {
     if (typeof document === "undefined" || typeof window === "undefined" || typeof location === "undefined" || typeof history === "undefined") {
-      return () => {};
+      return { settle() {}, unbind() {} };
     }
     let active = true;
+    let lastHref;
+    let titled;
+    let settle = (_navigated = false) => {};
     const firePage = () => {
       if (!active)
         return;
+      if (location.href === lastHref)
+        return;
+      settle(true);
+      lastHref = location.href;
       const url = new URL(location.href);
-      client.events.page({
-        properties: {
+      const startedAt = Date.now();
+      const context = eventContext();
+      const referrer = document.referrer;
+      const send = (title) => {
+        if (title !== undefined)
+          titled = { path: url.pathname, title };
+        const page = {
           path: url.pathname,
-          title: document.title,
+          title,
           url: url.href,
-          referrer: document.referrer,
+          referrer,
           search: url.search
-        }
-      });
-      pageStartedAt = Date.now();
+        };
+        client.events.page({
+          timestamp: new Date(startedAt).toISOString(),
+          properties: page,
+          context: { campaign: undefined, ...context, page }
+        });
+      };
+      pageStartedAt = startedAt;
       onPage();
+      if (!titled) {
+        send(document.title);
+        return;
+      }
+      const oldTitle = document.title;
+      const titleFirst = oldTitle !== titled.title;
+      const samePath = url.pathname === titled.path;
+      const wait = titleFirst ? TITLE_FIRST_WAIT_MS : TITLE_WAIT_MS;
+      const isNew = (title) => title !== "" && title !== oldTitle;
+      const finish = (title) => {
+        clearInterval(timer);
+        settle = () => {};
+        send(title);
+      };
+      const timer = setInterval(() => {
+        if (isNew(document.title) || Date.now() - startedAt >= wait)
+          finish(document.title);
+      }, TITLE_POLL_MS);
+      settle = (navigated = false) => {
+        const title = navigated ? oldTitle : document.title;
+        const own = isNew(title) || titleFirst || samePath;
+        finish(own && title !== "" ? title : undefined);
+      };
     };
     const originalPushState = history.pushState;
     const originalReplaceState = history.replaceState;
@@ -454,16 +559,20 @@
     window.addEventListener("popstate", onPopState);
     window.addEventListener("hashchange", onHashChange);
     queueMicrotask(firePage);
-    return () => {
-      active = false;
-      history.pushState = originalPushState;
-      history.replaceState = originalReplaceState;
-      window.removeEventListener("popstate", onPopState);
-      window.removeEventListener("hashchange", onHashChange);
+    return {
+      settle: () => settle(),
+      unbind() {
+        settle();
+        active = false;
+        history.pushState = originalPushState;
+        history.replaceState = originalReplaceState;
+        window.removeEventListener("popstate", onPopState);
+        window.removeEventListener("hashchange", onHashChange);
+      }
     };
   }
 
-  // src/instrument/vitals.ts
+  // packages/web-analytics/src/instrument/vitals.ts
   var vitalTypes = [
     "largest-contentful-paint",
     "event",
@@ -521,7 +630,7 @@
     };
   }
 
-  // src/instrument/navigation.ts
+  // packages/web-analytics/src/instrument/navigation.ts
   function bindNavigation(client) {
     if (typeof window === "undefined")
       return () => {};
@@ -544,7 +653,7 @@
     };
   }
 
-  // src/instrument/scroll.ts
+  // packages/web-analytics/src/instrument/scroll.ts
   function bindScroll(client, onReset) {
     if (typeof window === "undefined" || typeof document === "undefined") {
       return () => {};
@@ -580,7 +689,7 @@
     };
   }
 
-  // src/instrument/engagement.ts
+  // packages/web-analytics/src/instrument/engagement.ts
   function bindEngagement(client, onReset) {
     if (typeof document === "undefined" || typeof window === "undefined") {
       return () => {};
@@ -619,7 +728,7 @@
     };
   }
 
-  // src/instrument/forms.ts
+  // packages/web-analytics/src/instrument/forms.ts
   function bindForms(client) {
     if (typeof document === "undefined")
       return () => {};
@@ -650,7 +759,7 @@
     };
   }
 
-  // src/instrument/errors.ts
+  // packages/web-analytics/src/instrument/errors.ts
   function truncateStack(stack) {
     return typeof stack === "string" ? stack.slice(0, 1024) : undefined;
   }
@@ -699,7 +808,7 @@
     };
   }
 
-  // src/instrument/dom-path.ts
+  // packages/web-analytics/src/instrument/dom-path.ts
   function childIndex(element) {
     const parent = element.parentElement;
     if (!parent)
@@ -769,7 +878,7 @@
     return jsonByteLength2(body) <= SINGLE_ITEM_MAX_BYTES ? body : null;
   }
 
-  // src/instrument/clicks.ts
+  // packages/web-analytics/src/instrument/clicks.ts
   function isElement(target) {
     return Boolean(target && typeof target.tagName === "string");
   }
@@ -862,16 +971,32 @@
     };
   }
 
-  // src/index.ts
+  // packages/web-analytics/src/index.ts
   var off = () => {};
+  function bindHide(onHide) {
+    if (typeof document === "undefined" || typeof window === "undefined")
+      return off;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden")
+        onHide();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onHide);
+    };
+  }
   var current;
   function init(writeKeyOrOpts) {
     if (current)
       return current;
     const opts = typeof writeKeyOrOpts === "string" ? { writeKey: writeKeyOrOpts } : writeKeyOrOpts;
     const host = resolveHost(opts.host);
-    const identity = createIdentity();
+    const identity = createIdentity({ cookies: opts.cookies });
     identity.touchSession();
+    let page = { settle: off, unbind: off };
+    const unbindHide = bindHide(() => page.settle());
     current = decorate(createAnalytics({
       host,
       writeKey: opts.writeKey,
@@ -882,11 +1007,13 @@
     const client = current;
     let resetScroll = () => {};
     let resetEngagement = () => {};
-    const unbindPage = on("page") ? bindPage(client, () => {
-      identity.touchSession();
-      resetScroll();
-      resetEngagement();
-    }) : off;
+    if (on("page")) {
+      page = bindPage(client, identity.eventContext, () => {
+        identity.touchSession();
+        resetScroll();
+        resetEngagement();
+      });
+    }
     const unbindVitals = on("vitals") ? bindVitals(client) : off;
     const unbindNavigation = on("navigation") ? bindNavigation(client) : off;
     const unbindScroll = on("scroll") ? bindScroll(client, (reset) => {
@@ -898,11 +1025,17 @@
     const unbindForms = on("forms") ? bindForms(client) : off;
     const unbindErrors = on("errors") ? bindErrors(client) : off;
     const unbindClicks = on("clicks") ? bindClicks(client, identity) : off;
+    const innerFlush = current.flush;
+    current.flush = () => {
+      page.settle();
+      return innerFlush();
+    };
     const innerClose = current.close;
     current.close = () => {
       if (current !== client)
         return;
-      unbindPage();
+      page.unbind();
+      unbindHide();
       unbindVitals();
       unbindNavigation();
       unbindScroll();
@@ -910,13 +1043,14 @@
       unbindForms();
       unbindErrors();
       unbindClicks();
+      innerFlush().catch(off);
       innerClose();
       current = undefined;
     };
     return current;
   }
 
-  // src/iife.ts
+  // packages/web-analytics/src/iife.ts
   captureScriptOrigin(document.currentScript?.src);
   globalThis.slopkit = { init };
 })();

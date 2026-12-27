@@ -356,7 +356,7 @@ Server events go to the SlopKit collector (`ANALYTICS_HOST`, default `https://an
 | Member First Seen | `member::load_current_member` (`sign_in`) or the Clerk webhook (`webhook`), whichever inserts the row | `via` |
 
 - **Adding an event:** add a variant and its properties struct to `analytics::Event`, track it in the handler, add a test to `analytics::emitted`, and add `catalog/events/<Name>.struct` in slopkit/rig-analytics (see its `/p/community` page).
-- **Page views:** with the key set, `ui::frame` loads `assets/vendor/slopkit-web-analytics.js` (the vendored IIFE build of `@slopkit/web-analytics`; its header names the source commit) and `assets/analytics.js`, which calls `slopkit.init({ host, writeKey, instruments: { clicks: false } })`. Clicks are off because a Click carries the clicked text (names, titles). Page views are anonymous (the SDK's cookie id). Without JS nothing is sent.
+- **Page views:** with the key set, `ui::frame` loads `assets/vendor/slopkit-web-analytics.js` (the vendored IIFE build of `@slopkit/web-analytics`; its header names the source commit) and `assets/analytics.js`, which calls `slopkit.init({ host, writeKey, instruments: { clicks: false } })`. Clicks are off because a Click carries the clicked text (names, titles). Page views use no cookies: the collector counts visitors with an id that changes every day. Without JS nothing is sent.
 - **Tests:** `testing::router_recording(pool, clerk)` returns the router and a `Recorder`; `recorder.events()` lists `(member, Event)`.
 
 ## Front page, error pages and meta (H11)
