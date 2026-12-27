@@ -58,6 +58,13 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 
+# Full debug info is most of target/. Panics keep file and line for our own code.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Image decoding and encoding are far too slow unoptimised; tests and
 # `topcoat dev` re-encode real images.
 [profile.dev.package.image]
