@@ -31,6 +31,7 @@ its section here before it is pushed (CI checks).
 
 ### Fixed
 
+- Chat no longer redraws every 20 to 60 seconds when nobody wrote anything, so text you selected stays selected.
 - Signing in from an app that asks for your consent, such as the Roast demo, returns you to that app instead of leaving you on Mob's home page.
 - Writing a Suggestion through the API after the three-Suggestion cap now answers that the limit is reached (deleted Suggestions count), instead of saying the API key may not do this.
 

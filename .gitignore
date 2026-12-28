@@ -8,6 +8,7 @@ dist/
 devenv.local.nix
 .direnv/
 target-ci/
+node_modules/
 
 # Protector: generated, never committed. Committed: .protector/stack.nix,
 # flake.nix, flake.lock, metrics/ and proofs/.
