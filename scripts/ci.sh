@@ -2,8 +2,8 @@
 #
 # CI steps for the NixOS shell runners (discworld, agentix). Each step runs in
 # a pinned Nix shell: Rust 1.99.1 with the x86_64 musl target, a host cc for
-# build scripts, the musl cross linker, Postgres 17 and Garage (the S3 server
-# Push runs, for the upload store's integration test). The flake revs are the
+# build scripts, the musl cross linker, Postgres 17, Garage (the S3 server
+# Push runs, for the upload store's integration test) and Node 26. The flake revs are the
 # ones slopkit/rig and slopkit/roast pin, so the runners already hold these
 # store paths, and anything missing comes from the runners' substituters (the
 # Attic cache at cache.slopkit.dev, then cache.nixos.org).
@@ -64,6 +64,7 @@ if [ -z "${COMMUNITY_CI_IN_SHELL:-}" ]; then
     pkgs.pkgsCross.musl64.stdenv.cc  # x86_64 musl linker for the release binary
     pkgs.postgresql_17
     pkgs.garage
+    pkgs.nodejs_26                   # the tests of assets/*.js
     pkgs.coreutils
     pkgs.gnugrep
   ]
@@ -119,6 +120,8 @@ case "$step" in
     mbx clippy --all-targets --locked -- -D warnings
     ;;
   test)
+    npm --prefix tests/assets ci --no-audit --no-fund
+    npm --prefix tests/assets test
     ensure_topcoat
     start_postgres
     start_garage

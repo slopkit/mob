@@ -57,6 +57,7 @@ The server applies the migrations in `migrations/` when it starts. `GET /health`
 topcoat asset bundle   # page tests render with the dev asset bundle
 cargo test             # needs DATABASE_URL; each test gets its own database
 cargo clippy --all-targets -- -D warnings
+npm --prefix tests/assets ci && npm --prefix tests/assets test   # assets/chat.js, in jsdom
 ```
 
 ## Layout

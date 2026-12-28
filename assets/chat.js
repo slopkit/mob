@@ -41,6 +41,20 @@ function localize(root) {
   }
 }
 
+// What each region shows: the server's last copy of it, after localize().
+const shown = new WeakMap();
+
+// The page's own first copy, without what vk-avatar and vk-icon set on
+// themselves in the browser. In a document of its own, so that no
+// component starts.
+function asServed(region) {
+  const copy = document.implementation.createHTMLDocument('').importNode(region, true);
+  for (const part of copy.querySelectorAll('vk-avatar, vk-icon')) {
+    for (const name of ['role', 'aria-label', 'aria-hidden', 'style']) part.removeAttribute(name);
+  }
+  return copy;
+}
+
 async function refresh(region) {
   if (document.hidden) return;
   let html;
@@ -57,19 +71,14 @@ async function refresh(region) {
     if (region.id === 'chat-wait') location.reload();
     return;
   }
-  if (fresh.innerHTML === region.dataset.last) return;
-  const firstFetch = region.dataset.last === undefined;
-  region.dataset.last = fresh.innerHTML;
-  if (firstFetch && region.id !== 'chat-wait') {
-    // The server's copy may differ only in what localize() changed.
-    const probe = fresh.cloneNode(true);
-    localize(probe);
-    if (probe.innerHTML === region.innerHTML) return;
-  }
+  localize(fresh);
+  const last = shown.get(region) ?? asServed(region);
+  shown.set(region, fresh);
+  // Not a text comparison: the server prints attributes in random order.
+  if (fresh.isEqualNode(last)) return;
   // In a column-reverse log, scrollTop 0 is the newest message.
   const following = Math.abs(region.scrollTop) < 48;
   region.innerHTML = fresh.innerHTML;
-  localize(region);
   if (following) region.scrollTop = 0;
 }
 
