@@ -23,9 +23,12 @@ Without devenv, run it in a container:
 ```sh
 docker run -d --name community-pg -p 55432:5432 \
   -e POSTGRES_USER=community -e POSTGRES_PASSWORD=community -e POSTGRES_DB=community \
-  docker.io/library/postgres:17
+  docker.io/library/postgres:17 \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 export DATABASE_URL=postgres://community:community@127.0.0.1:55432/community
 ```
+
+Both turn off Postgres durability. Each test creates its own database, and without these settings `cargo test` takes minutes instead of seconds. A power cut can lose the dev data; delete the database directory and start again.
 
 ### Clerk
 
