@@ -28,6 +28,7 @@ its section here before it is pushed (CI checks).
 - The API keys link moved into the left menu of the account settings.
 - Mob's Project links to its own site, mob.slopkit.dev.
 - HTTPS goes through rustls on ring instead of aws-lc. Certificates are still checked against the system's CA bundle, as before.
+- Pages load 97 files instead of 220 on a first visit: only the components Mob uses, not the whole library.
 
 ### Fixed
 
