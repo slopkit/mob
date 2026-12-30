@@ -10,6 +10,7 @@ use pulldown_cmark::{CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd, 
 use url::Url;
 
 use super::parse::Release;
+use crate::chat::html::escape;
 
 /// The HTML of a release: each section under an `<h3>`, its own headings
 /// moved below that.
@@ -203,21 +204,6 @@ fn take_chars(text: &str, n: usize) -> (&str, bool) {
             (text[..cut].trim_end_matches([',', ';', ':', ' ']), true)
         }
     }
-}
-
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 static TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {

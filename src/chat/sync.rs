@@ -253,15 +253,10 @@ impl Syncer {
         if let Some(space) = self.space.clone()
             && let Some(update) = joined.get(&space)
         {
-            let mut changed = false;
-            for raw in events(update, "/state/events")
+            let changed = events(update, "/state/events")
                 .iter()
                 .chain(events(update, "/timeline/events").iter())
-            {
-                if raw.get("type").and_then(Value::as_str) == Some("m.space.child") {
-                    changed = true;
-                }
-            }
+                .any(|raw| raw.get("type").and_then(Value::as_str) == Some("m.space.child"));
             if changed {
                 let state = self.client.state(&space).await?;
                 let now = children(&state);

@@ -82,10 +82,6 @@ impl FakeHomeserver {
         })
     }
 
-    pub fn url(&self) -> Url {
-        Url::parse(&self.server.uri()).unwrap()
-    }
-
     pub fn set_down(&self, down: bool) {
         self.world.lock().unwrap().down = down;
     }
@@ -132,8 +128,7 @@ impl FakeHomeserver {
 
 impl FakeHomeserver {
     /// A room made by the bot under `alias`, public and world-readable or
-    /// invite-only, and a child of `space` when given. A `None` space with
-    /// `#slopkit` in the alias makes a space.
+    /// invite-only, and a child of `space` when given.
     pub fn add_room(&self, alias: &str, public: bool, space: Option<&str>) -> String {
         let mut world = self.world.lock().unwrap();
         world.next += 1;
@@ -410,9 +405,6 @@ fn create_room(world: &mut World, body: &Value) -> ResponseTemplate {
     let id = format!("!room{}:{SERVER}", world.next);
     let mut room = Room::default();
     let mut create = body["creation_content"].clone();
-    if create.is_null() {
-        create = json!({});
-    }
     create["room_version"] = json!("12");
     room.set(BOT, "m.room.create", "", create);
     let mut levels = json!({ "users": {}, "events": {}, "state_default": 50 });

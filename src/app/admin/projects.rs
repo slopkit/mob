@@ -735,10 +735,6 @@ mod tests {
         )
     }
 
-    fn fields<'a>(pairs: &'a [(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-        pairs.to_vec()
-    }
-
     #[sqlx::test]
     async fn guests_and_members_are_kept_out(pool: PgPool) {
         let router = hub(pool);
@@ -784,7 +780,7 @@ mod tests {
             signed_in_post(
                 "/admin/projects",
                 "user_admin",
-                &fields(&[
+                &[
                     ("id", ""),
                     ("name", "Quill"),
                     ("slug", ""),
@@ -792,7 +788,7 @@ mod tests {
                     ("stage", "alpha"),
                     ("repo_url", "https://gitlab.techtailors.net/slopkit/quill"),
                     ("changelog_source", "releases"),
-                ]),
+                ],
             ),
         )
         .await;
@@ -817,13 +813,13 @@ mod tests {
             signed_in_post(
                 "/admin/projects",
                 "user_admin",
-                &fields(&[
+                &[
                     ("id", ""),
                     ("name", "Quill"),
                     ("site_url", "quill dot dev"),
                     ("stage", "alpha"),
                     ("changelog_source", "none"),
-                ]),
+                ],
             ),
         )
         .await;
@@ -851,7 +847,7 @@ mod tests {
             signed_in_post(
                 "/admin/projects",
                 "user_admin",
-                &fields(&[
+                &[
                     ("id", &id),
                     ("name", "Pot"),
                     ("slug", "pot"),
@@ -862,7 +858,7 @@ mod tests {
                     ("changelog_source", "changelog"),
                     ("accent", "#A21CAF"),
                     ("logo", "<svg viewBox=\"0 0 1 1\"></svg>"),
-                ]),
+                ],
             ),
         )
         .await;

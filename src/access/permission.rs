@@ -18,8 +18,6 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 4] = [Self::Create, Self::Read, Self::Update, Self::Delete];
-
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Create => "create",
@@ -72,10 +70,6 @@ pub struct Entity(&'static str);
 impl Entity {
     pub const fn new(name: &'static str) -> Self {
         Self(name)
-    }
-
-    pub const fn name(self) -> &'static str {
-        self.0
     }
 
     pub const fn create(self) -> Permission {

@@ -911,19 +911,10 @@ mod tests {
             rule::SUGGESTION_CAP as CAP,
         },
         project,
+        upload::tests::member,
     };
 
     const WRITE: Operation = Operation::new("Write a suggestion", SUGGESTION.create());
-
-    async fn member(pool: &PgPool, name: &str) -> Uuid {
-        sqlx::query_scalar(
-            "INSERT INTO members (clerk_user_id, username) VALUES ($1, $1) RETURNING id",
-        )
-        .bind(name)
-        .fetch_one(pool)
-        .await
-        .unwrap()
-    }
 
     async fn valid(pool: &PgPool, title: &str, projects: &[&str]) -> Valid {
         let draft = Draft {

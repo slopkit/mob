@@ -16,8 +16,7 @@ pub struct Config {
     /// `http://localhost:3000`). Handshake redirects come back here, and
     /// only session tokens issued for this origin are accepted.
     pub public_url: Url,
-    /// The Clerk instance, from `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`
-    /// and, once the webhook endpoint exists, `CLERK_WEBHOOK_SECRET`.
+    /// From `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `CLERK_WEBHOOK_SECRET`.
     pub clerk: ClerkConfig,
     /// Email addresses whose Members become Admins, from `ADMIN_EMAILS`
     /// (separated by commas or spaces), lowercased.

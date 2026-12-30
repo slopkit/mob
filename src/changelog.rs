@@ -74,19 +74,17 @@ impl Kind {
 pub struct Locations {
     /// `https://host/group/repo`, without a trailing slash or `.git`.
     pub repo: String,
-    pub host: String,
     pub path: String,
 }
 
 impl Locations {
     pub fn of(project: &Project) -> Option<Self> {
         let url = Url::parse(project.repo_url.as_deref()?).ok()?;
-        let host = url.host_str()?.to_owned();
+        url.host_str()?;
         let path = project.repo_path()?;
         let origin = url.origin().ascii_serialization();
         Some(Self {
             repo: format!("{origin}/{path}"),
-            host,
             path,
         })
     }

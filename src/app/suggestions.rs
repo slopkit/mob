@@ -93,11 +93,7 @@ pub async fn suggestion_list(
     } else {
         "top"
     };
-    let project = if pick_project {
-        filter.project.clone()
-    } else {
-        None
-    };
+    let project = filter.project.clone().filter(|_| pick_project);
     let more = list_url(&base, filter.status, project.as_deref(), sort);
     let more = format!(
         "{more}{}show={}",

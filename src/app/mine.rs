@@ -304,14 +304,10 @@ mod tests {
 
     #[sqlx::test]
     async fn a_guest_is_sent_to_sign_in(pool: PgPool) {
-        let (status, _, location) = {
-            let router = hub(pool);
-            let request = topcoat::router::request::Request::get("/mine?tab=written")
-                .body(topcoat::router::Body::default())
-                .unwrap();
-            let (status, location, body) = testing::send(&router, request).await;
-            (status, body, location)
-        };
+        let request = topcoat::router::request::Request::get("/mine?tab=written")
+            .body(topcoat::router::Body::default())
+            .unwrap();
+        let (status, location, _) = testing::send(&hub(pool), request).await;
         assert_eq!(status, 307, "{location:?}");
         assert_eq!(
             location.as_deref(),

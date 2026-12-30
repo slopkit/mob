@@ -127,22 +127,11 @@ mod tests {
     use topcoat::router::Router;
 
     use crate::{
-        app::suggestions::tests::write,
+        app::suggestions::{id::tests::hub, tests::write},
         member,
         suggestion::{self, StatusChange},
-        testing::{self, ADMIN_EMAIL, clerk_with, signed_in_get, signed_in_post},
+        testing::{self, signed_in_get, signed_in_post},
     };
-
-    fn hub(pool: PgPool) -> Router {
-        testing::router_with(
-            pool,
-            clerk_with(&[
-                ("user_mk", "mk", "mk@mail.example"),
-                ("user_jo", "jo", "jo@mail.example"),
-                ("user_admin", "boss", ADMIN_EMAIL),
-            ]),
-        )
-    }
 
     async fn setup(pool: &PgPool, router: &Router) -> i64 {
         for user in ["user_mk", "user_jo", "user_admin"] {

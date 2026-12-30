@@ -133,7 +133,6 @@ async fn member_first_seen_from_the_clerk_webhook(pool: PgPool) {
         serde_json::json!({ "via": "webhook" })
     );
     // The first signed-in request after it is not a second first sighting.
-    recorder.clear();
     let (router, recorder) =
         testing::router_recording(pool, clerk_with(&[("user_new", "neo", "neo@mail.example")]));
     testing::send(&router, signed_in_get("/", "user_new")).await;
