@@ -59,13 +59,14 @@ pub(crate) fn router_with_all(
     timelines: Arc<Timelines>,
 ) -> Router {
     let store: Arc<dyn Store> = Arc::new(Memory::default());
-    router_with_everything(
+    build(
         pool,
         clerk,
         rooms,
         timelines,
         Uploads(Some(store)),
         FakeGitLab::default(),
+        (Analytics::off(), None),
     )
 }
 
@@ -77,44 +78,26 @@ pub(crate) fn router_with_uploads(
     rooms: Rooms,
     uploads: Uploads,
 ) -> Router {
-    router_with_everything(
+    build(
         pool,
         clerk,
         rooms,
         Arc::new(Timelines::new(None)),
         uploads,
         FakeGitLab::default(),
+        (Analytics::off(), None),
     )
 }
 
 /// The router over `pool`, with `clerk` for Clerk and `gitlab` for GitLab.
 pub(crate) fn router_with_gitlab(pool: PgPool, clerk: FakeClerk, gitlab: FakeGitLab) -> Router {
     let store: Arc<dyn Store> = Arc::new(Memory::default());
-    router_with_everything(
+    build(
         pool,
         clerk,
         Rooms(None),
         Arc::new(Timelines::new(None)),
         Uploads(Some(store)),
-        gitlab,
-    )
-}
-
-/// The router with every stand-in given.
-pub(crate) fn router_with_everything(
-    pool: PgPool,
-    clerk: FakeClerk,
-    rooms: Rooms,
-    timelines: Arc<Timelines>,
-    uploads: Uploads,
-    gitlab: FakeGitLab,
-) -> Router {
-    build(
-        pool,
-        clerk,
-        rooms,
-        timelines,
-        uploads,
         gitlab,
         (Analytics::off(), None),
     )
@@ -188,18 +171,20 @@ fn build(
     )
 }
 
+/// The cookies of a valid session for `user_id`.
+fn session_cookie(user_id: &str) -> String {
+    let now = now();
+    format!(
+        "__session={}; __client_uat={}",
+        token(user_id, now - 5),
+        now - 100
+    )
+}
+
 /// A browser page load of `path` carrying a valid session for `user_id`.
 pub(crate) fn signed_in_get(path: &str, user_id: &str) -> Request {
-    let now = now();
     Request::get(path)
-        .header(
-            "cookie",
-            format!(
-                "__session={}; __client_uat={}",
-                token(user_id, now - 5),
-                now - 100
-            ),
-        )
+        .header("cookie", session_cookie(user_id))
         .header("sec-fetch-dest", "document")
         .body(Body::default())
         .unwrap()
@@ -207,19 +192,11 @@ pub(crate) fn signed_in_get(path: &str, user_id: &str) -> Request {
 
 /// A same-site form post to `path` carrying a valid session for `user_id`.
 pub(crate) fn signed_in_post(path: &str, user_id: &str, form: &[(&str, &str)]) -> Request {
-    let now = now();
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(form)
         .finish();
     Request::post(path)
-        .header(
-            "cookie",
-            format!(
-                "__session={}; __client_uat={}",
-                token(user_id, now - 5),
-                now - 100
-            ),
-        )
+        .header("cookie", session_cookie(user_id))
         .header("content-type", "application/x-www-form-urlencoded")
         .header("origin", ORIGIN)
         .header("sec-fetch-site", "same-origin")
@@ -236,7 +213,6 @@ pub(crate) fn signed_in_multipart(
     files: &[(&str, &str, &[u8])],
 ) -> Request {
     const BOUNDARY: &str = "----hubtestboundary7MA4YWxkTrZu0gW";
-    let now = now();
     let mut body = Vec::new();
     for (name, value) in fields {
         body.extend_from_slice(
@@ -258,14 +234,7 @@ pub(crate) fn signed_in_multipart(
     }
     body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
     Request::post(path)
-        .header(
-            "cookie",
-            format!(
-                "__session={}; __client_uat={}",
-                token(user_id, now - 5),
-                now - 100
-            ),
-        )
+        .header("cookie", session_cookie(user_id))
         .header(
             "content-type",
             format!("multipart/form-data; boundary={BOUNDARY}"),

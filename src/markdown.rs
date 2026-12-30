@@ -1,5 +1,4 @@
-//! Markdown written by Members (Suggestions now, Comments in H7), rendered
-//! on the server and sanitised.
+//! Markdown written by Members, rendered on the server and sanitised.
 //!
 //! Store the source; call [`render`] when showing it. Pictures in the hub
 //! are always Uploads (GLOSSARY "Upload"): `![alt](/uploads/<id>.<ext>)`

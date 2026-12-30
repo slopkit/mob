@@ -18,8 +18,7 @@ use crate::{
 };
 
 /// The Admin sections, in order: label, the Operation that opens it, and
-/// whether `path` is inside it. A section joins the list in the slice that
-/// builds it.
+/// its URL. A section joins the list in the slice that builds it.
 fn sections(cx: &Cx) -> Vec<(&'static str, Operation, String)> {
     vec![
         (

@@ -128,10 +128,9 @@ fn from_hsl(hue: f64, sat: f64, light: f64) -> [u8; 3] {
 
 /// Every Project by slug, read once per request for [`project_name`].
 async fn by_slug(cx: &Cx) -> Result<&HashMap<String, Project>> {
-    match load_by_slug(cx).await {
-        Ok(all) => Ok(all),
-        Err(error) => Err(topcoat::Error::msg(error.clone())),
-    }
+    load_by_slug(cx)
+        .await
+        .map_err(|error| topcoat::Error::msg(error.clone()))
 }
 
 #[memoize(as_ref)]

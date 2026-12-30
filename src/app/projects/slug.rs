@@ -1,5 +1,4 @@
-//! `/projects/{slug}`: one Project, with its Suggestions and links
-//! (design/project.html). Its Changelog joins the page in H9.
+//! `/projects/{slug}`: one Project, with its Suggestions and links (design/project.html).
 
 use topcoat::{
     Result,

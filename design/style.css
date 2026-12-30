@@ -32,7 +32,6 @@
   --vk-radius-xs: 1px;
   --vk-radius-sm: 2px;
   --vk-radius-md: 2px;
-  --vk-radius-full: 9999px;          /* avatars only */
 
   --ease: cubic-bezier(.2, .8, .2, 1);
   --m-in: 150ms;
@@ -115,14 +114,12 @@ p { margin: 0; }
 }
 .btn--secondary { background: transparent; color: var(--vk-color-text); border-color: var(--vk-color-border-strong); }
 .btn--ghost { background: transparent; color: var(--vk-color-text-secondary); }
-.btn--danger { background: transparent; color: var(--vk-color-danger); border-color: rgba(240,129,122,.4); }
 .btn--sm { min-height: 30px; padding: 0 10px; font-size: 13px; }
 .btn--block { width: 100%; }
 @media (hover: hover) and (pointer: fine) {
   .btn:hover { transform: translateY(-1px); background: var(--vk-color-primary-hover); transition-duration: var(--m-in); }
   .btn--secondary:hover { background: var(--vk-color-surface-hover); border-color: #4a5a78; }
   .btn--ghost:hover { background: var(--vk-color-surface-hover); color: var(--vk-color-text); }
-  .btn--danger:hover { background: var(--vk-color-danger-light); }
 }
 .btn:active { transform: translateY(1px) scale(.985); transition-duration: var(--m-press); }
 
@@ -155,7 +152,6 @@ p { margin: 0; }
   background: var(--vk-color-surface); border: 1px solid var(--vk-color-border-strong); border-radius: var(--vk-radius-sm); cursor: pointer;
 }
 .select .ic { position: absolute; right: 10px; pointer-events: none; color: var(--vk-color-text-muted); width: 14px; height: 14px; }
-.select__label { font-size: 12px; color: var(--vk-color-text-muted); margin-right: 8px; }
 
 /* ---------- badges (vk-badge) ---------- */
 .badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; font: 500 12px/1 var(--vk-font-family); border-radius: var(--vk-radius-xs); border: 1px solid var(--vk-color-border-strong); color: var(--vk-color-text-secondary); white-space: nowrap; }
@@ -164,7 +160,6 @@ p { margin: 0; }
 .st-roadmap { color: var(--vk-color-primary); border-color: rgba(90,185,252,.4); background: var(--vk-color-primary-subtle); }
 .st-shipped { color: var(--vk-color-success); border-color: rgba(95,211,154,.4); background: var(--vk-color-success-light); }
 .st-duplicate { color: var(--vk-color-text-muted); border-style: dashed; }
-.st-rejected { color: var(--vk-color-danger); border-color: rgba(240,129,122,.35); background: var(--vk-color-danger-light); }
 .proj { display: inline-flex; align-items: center; height: 22px; padding: 0 7px; font: 500 12px/1 var(--vk-font-mono); color: var(--vk-color-text-muted); background: var(--vk-color-surface-alt); border-radius: var(--vk-radius-xs); }
 a.proj { transition: color var(--m-out) var(--ease); }
 @media (hover: hover) and (pointer: fine) { a.proj:hover { color: var(--vk-color-text); } }
@@ -222,7 +217,6 @@ a.proj { transition: color var(--m-out) var(--ease); }
 
 /* ---------- panels and cards (vk-card / vk-panel) ---------- */
 .panel { background: var(--vk-color-surface); border: 1px solid var(--vk-color-border); border-radius: var(--vk-radius-md); padding: 18px; }
-.panel--sunken { background: var(--vk-color-surface-sunken); }
 .panel h3 { font-size: 14px; margin-bottom: 12px; }
 .card-link { display: block; transition: transform 180ms var(--ease), border-color 180ms var(--ease); }
 @media (hover: hover) and (pointer: fine) { .card-link:hover { transform: translateY(-2px); border-color: var(--vk-color-border-strong); } }
@@ -345,7 +339,6 @@ a.proj { transition: color var(--m-out) var(--ease); }
 .alert { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--vk-color-border); background: var(--vk-color-surface); font-size: 14px; }
 .alert--info { border-color: rgba(90,185,252,.35); background: var(--vk-color-primary-subtle); }
 .alert--warn { border-color: rgba(232,184,96,.35); background: rgba(232,184,96,.08); }
-.alert--danger { border-color: rgba(240,129,122,.35); background: var(--vk-color-danger-light); }
 .alert .ic { margin-top: 2px; }
 .alert b { font-weight: 600; }
 .counter { display: inline-flex; gap: 4px; margin-left: auto; align-self: center; }

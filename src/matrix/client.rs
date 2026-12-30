@@ -422,10 +422,6 @@ impl Client {
         })
     }
 
-    fn url(&self, segments: &[&str], query: &[(&str, &str)]) -> Url {
-        Self::endpoint(&self.api, segments, query)
-    }
-
     fn endpoint(base: &Url, segments: &[&str], query: &[(&str, &str)]) -> Url {
         let mut url = base.clone();
         url.path_segments_mut()
@@ -445,7 +441,7 @@ impl Client {
         query: &[(&str, &str)],
         body: Option<&Value>,
     ) -> Result<T, MatrixError> {
-        let url = self.url(segments, query);
+        let url = Self::endpoint(&self.api, segments, query);
         self.with_retries(&url, || self.once(method.clone(), url.clone(), body, None))
             .await
     }

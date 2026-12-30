@@ -670,7 +670,7 @@ pub async fn delete(cx: &Cx) -> Result<SeeOther> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use sqlx::PgPool;
     use topcoat::router::Router;
 
@@ -681,7 +681,7 @@ mod tests {
         testing::{self, ADMIN_EMAIL, clerk_with, signed_in_get, signed_in_post},
     };
 
-    fn hub(pool: PgPool) -> Router {
+    pub(crate) fn hub(pool: PgPool) -> Router {
         testing::router_with(
             pool,
             clerk_with(&[
@@ -1140,8 +1140,6 @@ mod tests {
             "{json}"
         );
     }
-
-    // ---------- Comments ----------
 
     async fn post(
         router: &Router,

@@ -309,7 +309,6 @@ section.room-field { margin-top: 18px; padding-top: 16px; border-top: 1px solid 
 .radio:has(input:focus-visible) { outline: 2px solid var(--vk-color-primary); outline-offset: -2px; }
 .radio__now { margin-left: auto; font-size: 12px; color: var(--vk-color-text-muted); }
 .status-form .hint { margin: 6px 0 0; font-size: 12.5px; color: var(--vk-color-text-muted); }
-.field-error { margin: 6px 0 0; font-size: 12.5px; color: var(--vk-color-danger); }
 /* Only the chosen Status's detail and verb, where :has() is supported. */
 .status-form__verb:not(.status-form__verb--any) { display: none; }
 @supports selector(:has(*)) {
@@ -466,7 +465,6 @@ vk-room-message:target { background: color-mix(in srgb, var(--vk-color-primary) 
 
 /* The short chat feeds in a side column. */
 .sidefeed h2, .pside h2:has(.link) { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.sidefeed h2 { font-size: 13px; font-weight: 600; color: var(--vk-color-text-secondary); margin: 0; padding-bottom: 10px; border-bottom: 1px solid var(--vk-color-border); }
 .sidefeed h2 .link, .pside h2 .link { font-weight: 500; font-size: 13px; }
 .feed__head vk-avatar { --vk-avatar-size: 22px; flex: none; }
 .feed__head b { color: var(--vk-color-text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -542,7 +540,6 @@ vk-room-message a:not([href]) { color: inherit; text-decoration: none; }
 .feed li { padding: 12px 0; border-bottom: 1px solid var(--vk-color-border); font-size: 13.5px; line-height: 1.45; }
 .feed__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; margin-bottom: 4px; font-size: 12.5px; color: var(--vk-color-text-muted); }
 .feed__head a { color: inherit; text-decoration: none; }
-.feed__head b { color: var(--vk-color-text); font-weight: 600; }
 .feed__head .mono { color: var(--vk-color-text-secondary); }
 .feed p { margin: 0; color: var(--vk-color-text-secondary); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .shipped-box { margin-bottom: 18px; border: 1px solid color-mix(in srgb, var(--vk-color-success) 30%, transparent); background: var(--vk-color-success-light); padding: 10px 14px; }
