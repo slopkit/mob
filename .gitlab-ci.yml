@@ -40,6 +40,9 @@ include:
       # The hub serves its own channel: pointers are committed to this repo.
       website_project: slopkit/mob
       website_token: CRAM_WEBSITE_TOKEN
+      # The product's site (slopkit/mob-website), not the hub: a release
+      # reports it when it still names an older version.
+      website_url: https://mob.slopkit.dev
       push_token: CRAM_PUSH_TOKEN
       tag_format: "v{version}"
 
