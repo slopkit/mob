@@ -5,7 +5,8 @@
 //! names GitLab's private address with an A record and answers SERVFAIL for
 //! AAAA, so every lookup failed from 10 to 31 December 2026 while the rest of
 //! the cluster (glibc, which takes the half that worked) saw nothing wrong.
-//! [`Ipv4Fallback`] asks once more for IPv4 alone before giving up.
+//! musl also waits 5 s for the answer that never comes before it gives up, so
+//! [`Ipv4First`] asks for IPv4 alone and leaves the rest for names without it.
 
 use std::{
     io,
@@ -15,33 +16,37 @@ use std::{
 use dns_lookup::{AddrFamily, AddrInfoHints, SockType, getaddrinfo};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
-/// The system's resolver, then the same for IPv4 only.
-pub struct Ipv4Fallback;
+/// The IPv4 addresses of a name, or whatever the system finds when it has none.
+pub struct Ipv4First;
 
-impl Resolve for Ipv4Fallback {
+/// How many lookups went through [`Ipv4First`].
+#[cfg(test)]
+pub static LOOKUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl Resolve for Ipv4First {
     fn resolve(&self, name: Name) -> Resolving {
+        #[cfg(test)]
+        LOOKUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let host = name.as_str().to_owned();
         Box::pin(async move {
             // getaddrinfo blocks.
-            let found = tokio::task::spawn_blocking(move || {
-                first_that_works(|| system(&host), || ipv4_only(&host))
-            })
-            .await??;
+            let found =
+                tokio::task::spawn_blocking(move || ipv4_or(|| ipv4_only(&host), || system(&host)))
+                    .await??;
             Ok(Box::new(found.into_iter()) as Addrs)
         })
     }
 }
 
-/// What `system` finds, or else what `ipv4` finds. When both fail, the
-/// system's error: it is the one that says what is wrong.
-fn first_that_works(
-    system: impl FnOnce() -> io::Result<Vec<SocketAddr>>,
+/// What `ipv4` finds, or else what `system` finds, or its error.
+fn ipv4_or(
     ipv4: impl FnOnce() -> io::Result<Vec<SocketAddr>>,
+    system: impl FnOnce() -> io::Result<Vec<SocketAddr>>,
 ) -> io::Result<Vec<SocketAddr>> {
-    system().or_else(|error| match ipv4() {
+    match ipv4() {
         Ok(found) if !found.is_empty() => Ok(found),
-        _ => Err(error),
-    })
+        _ => system(),
+    }
 }
 
 fn system(host: &str) -> io::Result<Vec<SocketAddr>> {
@@ -63,24 +68,23 @@ fn ipv4_only(host: &str) -> io::Result<Vec<SocketAddr>> {
 mod tests {
     use super::*;
 
-    fn servfail() -> io::Result<Vec<SocketAddr>> {
+    fn failure() -> io::Result<Vec<SocketAddr>> {
         Err(io::Error::other("Temporary failure in name resolution"))
     }
 
     #[test]
-    fn ipv4_alone_is_asked_only_after_a_failure() {
-        let v6: Vec<SocketAddr> = vec!["[2001:db8::1]:0".parse().unwrap()];
+    fn a_name_with_ipv4_never_waits_for_the_rest() {
         let v4: Vec<SocketAddr> = vec!["192.0.2.1:0".parse().unwrap()];
-        let both = first_that_works(|| Ok(v6.clone()), || panic!("not needed"));
-        assert_eq!(both.unwrap(), v6);
-        let half = first_that_works(servfail, || Ok(v4.clone()));
-        assert_eq!(half.unwrap(), v4);
+        let found = ipv4_or(|| Ok(v4.clone()), || panic!("asked for IPv6 too"));
+        assert_eq!(found.unwrap(), v4);
     }
 
     #[test]
-    fn a_name_that_does_not_resolve_keeps_the_first_error() {
-        for second in [|| Err(io::Error::other("second")), || Ok(Vec::new())] {
-            let error = first_that_works(servfail, second).unwrap_err();
+    fn a_name_without_ipv4_is_left_to_the_system() {
+        let v6: Vec<SocketAddr> = vec!["[2001:db8::1]:0".parse().unwrap()];
+        for ipv4 in [failure, || Ok(Vec::new())] {
+            assert_eq!(ipv4_or(ipv4, || Ok(v6.clone())).unwrap(), v6);
+            let error = ipv4_or(ipv4, failure).unwrap_err();
             assert_eq!(error.to_string(), "Temporary failure in name resolution");
         }
     }

@@ -52,7 +52,7 @@ Use test addresses like `someone+clerk_test@example.com` (the code is always `42
 topcoat dev            # http://127.0.0.1:3000, rebuilds on change
 ```
 
-The server applies the migrations in `migrations/` when it starts. `GET /health` answers `ok` while the database is reachable. `GET /health/changelogs` answers `ok` while every Changelog was read within two hours, and otherwise `503` with the ones that were not; point your monitoring at it.
+The server applies the migrations in `migrations/` when it starts. `GET /health` answers `ok` while the database is reachable. `GET /health/changelogs` answers `ok` while every Changelog was read within two hours, and otherwise `503` with the ones that were not (a Project without notes yet does not count); point your monitoring at it.
 
 ### Test
 
@@ -99,7 +99,7 @@ A JSON API under `/api/v1` lets a script or an agent use Mob as a Member. Each M
 | --- | --- | --- |
 | `GET /api/v1/me` | any | The key's Member and scopes |
 | `GET /api/v1/projects` | `project.read` | Project slugs and names |
-| `GET /api/v1/suggestions?q=&from=people\|agents&status=&project=&sort=top\|new&limit=` | `suggestion.read` | A list, or with `q` the five best title matches. Without `from` it lists both |
+| `GET /api/v1/suggestions?q=&from=people\|agents&status=&project=&sort=top\|new&limit=` | `suggestion.read` | A list, or with `q` the five best title matches. Without `from` it covers both; with `q` the other filters do not apply |
 | `POST /api/v1/suggestions` | `suggestion.create` | `{"title", "body", "projects": ["slug"]}` → `201` with the Suggestion, which goes to the agents' tab |
 | `GET /api/v1/suggestions/{id}` | `suggestion.read` (`comment.read` for `thread`) | One Suggestion and its Comments |
 | `POST /api/v1/suggestions/{id}/comments` | `comment.create` | `{"body", "parent"?}` → `201` |

@@ -131,6 +131,8 @@ impl Locations {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
     NotModified,
+    /// 404: there is no such file or repository, or it is private.
+    Missing,
     Body {
         body: String,
         etag: Option<String>,
@@ -142,7 +144,7 @@ pub enum Fetched {
 #[async_trait]
 pub trait Fetch: Send + Sync {
     /// `GET url`, conditional on `etag` and `last_modified` when given. Any
-    /// answer other than 200 or 304 is an error.
+    /// answer other than 200, 304 or 404 is an error.
     async fn get(
         &self,
         url: &str,
@@ -160,8 +162,8 @@ impl Http {
         Ok(Self(
             reqwest::Client::builder()
                 .user_agent("slopkit-community-hub (changelogs)")
-                .timeout(Duration::from_secs(20))
-                .dns_resolver(Arc::new(dns::Ipv4Fallback))
+                .timeout(Duration::from_secs(30))
+                .dns_resolver(Arc::new(dns::Ipv4First))
                 .build()?,
         ))
     }
@@ -188,6 +190,7 @@ impl Fetch for Http {
         let response = request.send().await.context("request failed")?;
         match response.status() {
             StatusCode::NOT_MODIFIED => Ok(Fetched::NotModified),
+            StatusCode::NOT_FOUND => Ok(Fetched::Missing),
             StatusCode::OK => {
                 let header = |name| {
                     response
@@ -390,7 +393,8 @@ pub async fn refresh_project(
 
 /// Brings one source's cache up to date and parses the cached copy. A failed
 /// fetch, or a new copy that doesn't parse, keeps the previous copy and
-/// records the error.
+/// records the error. An answer without release notes, when there never were
+/// any, counts as read: a Project that has published none yet is not stale.
 async fn refresh_source(
     pool: &PgPool,
     fetch: &dyn Fetch,
@@ -413,6 +417,7 @@ async fn refresh_source(
             (r.etag.as_deref(), r.last_modified.as_deref())
         });
 
+    let had_none = row.as_ref().is_none_or(|r| r.body.is_none());
     let outcome = fetch.get(url, etag, last_modified).await;
     let (body, etag, last_modified, error, fetched) = match outcome {
         Ok(Fetched::NotModified) => (
@@ -433,9 +438,16 @@ async fn refresh_source(
                 etag.map(str::to_owned),
                 last_modified.map(str::to_owned),
                 Some(format!("{error:#}")),
-                false,
+                had_none,
             ),
         },
+        Ok(Fetched::Missing) => (
+            row.as_ref().and_then(|r| r.body.clone()),
+            etag.map(str::to_owned),
+            last_modified.map(str::to_owned),
+            Some("HTTP 404 Not Found".to_owned()),
+            had_none,
+        ),
         Err(error) => (
             row.as_ref().and_then(|r| r.body.clone()),
             etag.map(str::to_owned),
@@ -719,7 +731,7 @@ pub mod tests {
                 .unwrap()
                 .push((url.to_owned(), etag.map(str::to_owned)));
             match self.bodies.lock().unwrap().get(url) {
-                None => anyhow::bail!("HTTP 404 Not Found"),
+                None => Ok(Fetched::Missing),
                 Some(Err(error)) => anyhow::bail!("{error}"),
                 Some(Ok(body)) => {
                     let tag = Self::etag(body);
@@ -954,10 +966,68 @@ pub mod tests {
 
     #[sqlx::test]
     async fn a_source_never_read_is_stale_at_once(pool: PgPool) {
-        let changelogs = Changelogs::new(Arc::new(FakeGitLab::default()));
+        let gitlab = FakeGitLab::default();
+        gitlab.fail(POT_FILE, "dns error");
+        let changelogs = Changelogs::new(Arc::new(gitlab));
         changelogs.refresh(&pool, &pot(&pool).await).await.unwrap();
         let found = stale(&pool).await.unwrap();
         assert_eq!((found.len(), found[0].since), (1, None));
+    }
+
+    #[sqlx::test]
+    async fn a_project_without_release_notes_yet_is_not_stale(pool: PgPool) {
+        let gitlab = FakeGitLab::default();
+        let changelogs = Changelogs::new(Arc::new(gitlab.clone()));
+        let pot = pot(&pool).await;
+        for (body, error) in [
+            (None, "HTTP 404 Not Found"),
+            (
+                Some("# Changelog\n\n## [Unreleased]\n"),
+                "no release headings",
+            ),
+        ] {
+            if let Some(body) = body {
+                gitlab.serve(POT_FILE, body);
+            }
+            changelogs.refresh(&pool, &pot).await.unwrap();
+            assert_eq!(stale(&pool).await.unwrap(), []);
+            // Admins still see why there is nothing.
+            let row = &sources(&pool).await.unwrap()[0];
+            assert!(row.error.as_deref().unwrap().starts_with(error), "{row:?}");
+        }
+
+        // One that had some and lost them is.
+        gitlab.serve(POT_FILE, &fixture("pot.CHANGELOG.md"));
+        changelogs.refresh(&pool, &pot).await.unwrap();
+        gitlab.bodies.lock().unwrap().clear();
+        age(&pool, 3).await;
+        changelogs.refresh(&pool, &pot).await.unwrap();
+        assert_eq!(stale(&pool).await.unwrap().len(), 1);
+        assert_ne!(for_project(&pool, pot.id, 1).await.unwrap(), []);
+    }
+
+    /// The outage of December 2026 came from the system's resolver, so the
+    /// client must use ours.
+    #[tokio::test]
+    async fn the_client_resolves_names_through_ours() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 4096]).await;
+            socket
+                .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let before = dns::LOOKUPS.load(std::sync::atomic::Ordering::Relaxed);
+        let http = Http::new().unwrap();
+        let answer = http
+            .get(&format!("http://localhost:{port}/"), None, None)
+            .await;
+        assert_eq!(answer.unwrap(), Fetched::Missing);
+        assert!(dns::LOOKUPS.load(std::sync::atomic::Ordering::Relaxed) > before);
     }
 
     #[sqlx::test]

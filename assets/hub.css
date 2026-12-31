@@ -388,6 +388,7 @@ section.room-field { margin-top: 18px; padding-top: 16px; border-top: 1px solid 
 .psplit { margin-top: 28px; }
 .psplit .pside { margin-top: 0; max-width: none; }
 .byline { display: inline-flex; align-items: center; white-space: pre; }
+.facts .byline { flex-wrap: wrap; white-space: pre-wrap; }
 .author vk-avatar { --vk-avatar-size: 20px; font-size: 9px; }
 .sside, .admin-panel { min-width: 0; }
 .status-form { grid-template-columns: minmax(0, 1fr); }

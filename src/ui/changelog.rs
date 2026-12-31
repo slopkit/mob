@@ -113,18 +113,8 @@ pub async fn changes_feed(cx: &Cx, entries: Vec<Entry>, show_project: bool) -> R
     })
 }
 
-/// "10 Dec 2026" for the Project read longest ago; `None` when one was never
-/// read.
-fn read_last(stale: &[Stale]) -> Option<String> {
-    let since: Option<Vec<_>> = stale.iter().map(|s| s.since).collect();
-    since?
-        .into_iter()
-        .min()
-        .map(|at| long_date(at.date_naive()))
-}
-
 /// "Pot", "Pot and Hunt", "Pot, Hunt and Jetlag", "Pot, Hunt and 4 others".
-fn names(stale: &[Stale]) -> String {
+fn names(stale: &[&Stale]) -> String {
     let names: Vec<&str> = stale.iter().map(|s| s.name.as_str()).collect();
     match names.as_slice() {
         [] => String::new(),
@@ -134,17 +124,25 @@ fn names(stale: &[Stale]) -> String {
     }
 }
 
-/// What a reader is told while release notes may be behind.
+/// What a reader is told while release notes may be behind: which Projects
+/// and since when. Those never read have no "since", so they come apart.
 pub fn stale_text(stale: &[Stale]) -> String {
-    let names = names(stale);
-    match read_last(stale) {
-        Some(day) => format!(
-            "Newer releases of {names} may be missing. Mob last read these notes on {day} and keeps trying."
-        ),
-        None => format!(
-            "Releases of {names} may be missing. Mob could not read these notes yet and keeps trying."
-        ),
+    let (read, never): (Vec<&Stale>, Vec<&Stale>) = stale.iter().partition(|s| s.since.is_some());
+    let mut text = Vec::new();
+    if let Some(oldest) = read.iter().filter_map(|s| s.since).min() {
+        text.push(format!(
+            "Newer releases of {} may be missing. Mob last read these notes on {} and keeps trying.",
+            names(&read),
+            long_date(oldest.date_naive())
+        ));
     }
+    if !never.is_empty() {
+        text.push(format!(
+            "Mob could not read the release notes of {} yet and keeps trying.",
+            names(&never)
+        ));
+    }
+    text.join(" ")
 }
 
 /// Says that release notes may be behind; nothing while all are fresh.
@@ -190,7 +188,14 @@ mod tests {
             stale_text(&[stale("Pot", Some(12)), stale("Hunt", Some(10))]),
             "Newer releases of Pot and Hunt may be missing. Mob last read these notes on 10 Dec 2026 and keeps trying."
         );
-        assert!(stale_text(&[stale("Pot", None)]).contains("could not read these notes yet"));
+        let never = "Mob could not read the release notes of Gawk yet and keeps trying.";
+        assert_eq!(stale_text(&[stale("Gawk", None)]), never);
+        assert_eq!(
+            stale_text(&[stale("Pot", Some(10)), stale("Gawk", None)]),
+            format!(
+                "Newer releases of Pot may be missing. Mob last read these notes on 10 Dec 2026 and keeps trying. {never}"
+            )
+        );
     }
 
     #[test]
@@ -198,6 +203,7 @@ mod tests {
         let all: Vec<Stale> = ["Pot", "Hunt", "Jetlag", "Decoy", "Rig"]
             .map(|n| stale(n, Some(10)))
             .to_vec();
+        let all: Vec<&Stale> = all.iter().collect();
         assert_eq!(names(&all[..1]), "Pot");
         assert_eq!(names(&all[..4]), "Pot, Hunt, Jetlag and Decoy");
         assert_eq!(names(&all), "Pot, Hunt and 3 others");

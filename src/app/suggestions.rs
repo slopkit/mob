@@ -166,8 +166,8 @@ pub async fn suggestion_list(
         if tabs {
             origin_tabs(current: origin, people: people, agents: agents)
         }
-        if origin == Origin::Agents {
-            <p class="origin-note">"Written by the agents that build SlopKit, about what got in their way. Vote on them like on any other."</p>
+        if origin == Origin::Agents && !rows.is_empty() {
+            <p class="origin-note">"Posted by agents through the API. Vote on them like on any other."</p>
         }
         toolbar(base: base, filter: filter, sort: sort, project: project, pick_project: pick_project, title: title)
         if rows.is_empty() {
@@ -309,7 +309,7 @@ async fn empty_list(
         ),
         Origin::Agents => (
             "No suggestions from agents yet",
-            "They show up here when an agent runs into a problem and writes it down.",
+            "They show up here when an agent posts one through the API.",
         ),
     };
     let write_url = write_url.filter(|_| origin == Origin::People);
@@ -317,7 +317,7 @@ async fn empty_list(
         if filtered {
             vk_empty(attrs: attributes! {
                 title="No suggestions match"
-                description="Nothing in this tab has that Status or Project yet."
+                description="Nothing here has that Status or Project yet."
             },
                 vk_icon(attrs: attributes! { slot="icon" name="lightbulb" size="24" })
                 vk_button(variant: VkButtonVariant::Secondary, size: VkButtonSize::Sm, attrs: attributes! { slot="actions" },
@@ -380,7 +380,7 @@ pub async fn similar(cx: &Cx) -> Result<Json<Vec<SimilarHint>>> {
     let query = query_params::<SearchQuery>(cx).ok();
     let text = query.and_then(|q| q.q.clone()).unwrap_or_default();
     let except = query.and_then(|q| q.except);
-    let hints = suggestion::similar(db(cx), &text, except).await?;
+    let hints = suggestion::similar(db(cx), &text, except, None).await?;
     Ok(Json(
         hints
             .into_iter()

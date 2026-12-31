@@ -32,7 +32,7 @@ use crate::{
     member::current_member,
     project::FieldErrors,
     suggestion::{self, Draft},
-    ui::suggestion::{home_url, suggestion_url},
+    ui::suggestion::{list_of, suggestion_url},
 };
 
 #[page(
@@ -88,12 +88,12 @@ pub async fn edit_suggestion(cx: &Cx, body: Body) -> Result<impl View> {
     let hints = if errors.is_empty() {
         Vec::new()
     } else {
-        suggestion::similar(pool, &draft.title, Some(s.id)).await?
+        suggestion::similar(pool, &draft.title, Some(s.id), None).await?
     };
     let someone_elses = s.author_id != me.id;
     Ok(view! {
         <nav class="crumbs" aria-label="Breadcrumb">
-            vk_link(attrs: attributes! { href=(home_url(cx)) }, "Suggestions")
+            vk_link(attrs: attributes! { href=(list_of(cx, s.origin())) }, "Suggestions")
             <span aria-hidden="true">"/"</span>
             vk_link(attrs: attributes! { href=(back.as_str()) }, (format!("#{}", s.id)))
             <span aria-hidden="true">"/"</span>

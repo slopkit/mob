@@ -346,6 +346,11 @@ pub fn home_url(cx: &Cx) -> String {
     href!(crate::app::home).resolve(cx)
 }
 
+/// The front page's tab that lists a Suggestion of this origin.
+pub fn list_of(cx: &Cx, origin: Origin) -> String {
+    list_url(&home_url(cx), origin, None, None, "top")
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Duration;

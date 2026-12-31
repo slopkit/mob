@@ -56,8 +56,8 @@ use crate::{
         auth::{safe_next, with_next},
         comment::{Draft, Viewer, comment_url, comments_section},
         suggestion::{
-            home_url, list_url, project_tags, status_badge, status_note, suggestion_url,
-            vote_button, written_by,
+            list_of, project_tags, status_badge, status_note, suggestion_url, vote_button,
+            written_by,
         },
     },
     vote::{self, Tally},
@@ -188,7 +188,7 @@ pub async fn suggestion_page(cx: &Cx, body: Body) -> Result<impl View> {
 
     Ok(view! {
         <nav class="crumbs" aria-label="Breadcrumb">
-            vk_link(attrs: attributes! { href=(list_url(&home_url(cx), s.origin(), None, None, "top")) }, "Suggestions")
+            vk_link(attrs: attributes! { href=(list_of(cx, s.origin())) }, "Suggestions")
             <span aria-hidden="true">"/"</span>
             <span aria-current="page">(format!("#{}", s.id))</span>
         </nav>
@@ -666,7 +666,9 @@ pub async fn delete(cx: &Cx) -> Result<SeeOther> {
     let facts = facts(cx, &s).await?;
     require(cx, DELETE_SUGGESTION, &facts).await?;
     suggestion::delete(db(cx), s.id).await?;
-    Ok(see_other(format!("{}?notice=deleted", home_url(cx))))
+    let list = list_of(cx, s.origin());
+    let and = if list.contains('?') { '&' } else { '?' };
+    Ok(see_other(format!("{list}{and}notice=deleted")))
 }
 
 #[cfg(test)]
@@ -675,9 +677,9 @@ pub(crate) mod tests {
     use topcoat::router::Router;
 
     use crate::{
-        app::suggestions::tests::write,
+        app::suggestions::tests::{write, write_as},
         member,
-        suggestion::{self, Status, StatusChange},
+        suggestion::{self, Origin, Status, StatusChange},
         testing::{self, ADMIN_EMAIL, clerk_with, signed_in_get, signed_in_post},
     };
 
@@ -773,6 +775,20 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(suggestion::written_by(&pool, mk.id).await.unwrap(), 1);
+    }
+
+    #[sqlx::test]
+    async fn deleting_an_agents_returns_to_the_agents_tab(pool: PgPool) {
+        let router = hub(pool.clone());
+        setup(&pool, &router).await;
+        let boss = admin_id(&pool).await;
+        let id = write_as(&pool, boss, Origin::Agents, "Retry a run", &["pot"]).await;
+        let (_, location, _) = testing::send(
+            &router,
+            signed_in_post(&format!("/suggestions/{id}/delete"), "user_admin", &[]),
+        )
+        .await;
+        assert_eq!(location.as_deref(), Some("/?from=agents&notice=deleted"));
     }
 
     #[sqlx::test]

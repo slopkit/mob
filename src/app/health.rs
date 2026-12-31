@@ -83,13 +83,13 @@ mod tests {
         changelogs.refresh(&pool, &pot).await.unwrap();
         assert_eq!(health().await, (200, "ok".into()));
 
-        gitlab.fail(POT_FILE, "tcp connect error: 192.168.8.100:443");
+        gitlab.fail(POT_FILE, "tcp connect error: 192.0.2.10:443");
         age(&pool, 3).await;
         changelogs.refresh(&pool, &pot).await.unwrap();
         let (status, body) = health().await;
         assert_eq!(status, 503);
         assert!(body.starts_with("stale: pot (last read 20"), "{body}");
-        assert!(!body.contains("192.168"), "{body}");
+        assert!(!body.contains("192.0.2"), "{body}");
         assert_eq!(
             testing::get(&router, "/health").await.0,
             200,
@@ -100,7 +100,9 @@ mod tests {
     #[sqlx::test]
     async fn a_source_never_read_is_named(pool: PgPool) {
         let pot = project::find_by_slug(&pool, "pot").await.unwrap().unwrap();
-        Changelogs::new(Arc::new(FakeGitLab::default()))
+        let gitlab = FakeGitLab::default();
+        gitlab.fail(POT_FILE, "dns error");
+        Changelogs::new(Arc::new(gitlab))
             .refresh(&pool, &pot)
             .await
             .unwrap();

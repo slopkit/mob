@@ -77,14 +77,6 @@ async fn list(cx: &Cx) -> Result<Answer> {
     try_answer!(allow(cx, READ_SUGGESTIONS, &Facts::default()).await?);
     let query = query_params::<ApiListQuery>(cx).map_err(|_| topcoat::Error::msg("bad query"))?;
     let pool = db(cx);
-    if let Some(q) = query.q.as_deref().filter(|q| !q.trim().is_empty()) {
-        let hints: Vec<Value> = suggestion::similar(pool, q, None)
-            .await?
-            .into_iter()
-            .map(|h| json!({ "id": h.id, "title": h.title, "status": h.status, "votes": h.votes }))
-            .collect();
-        return Ok(ok(json!({ "suggestions": hints })));
-    }
     let origin = match query.from.as_deref() {
         None | Some("") => None,
         Some(value) => match Origin::parse(value) {
@@ -94,6 +86,14 @@ async fn list(cx: &Cx) -> Result<Answer> {
             }
         },
     };
+    if let Some(q) = query.q.as_deref().filter(|q| !q.trim().is_empty()) {
+        let hints: Vec<Value> = suggestion::similar(pool, q, None, origin)
+            .await?
+            .into_iter()
+            .map(|h| json!({ "id": h.id, "title": h.title, "from": h.origin().as_str(), "status": h.status, "votes": h.votes }))
+            .collect();
+        return Ok(ok(json!({ "suggestions": hints })));
+    }
     let status = match query.status.as_deref() {
         None | Some("") => None,
         Some(value) => match Status::parse(value) {

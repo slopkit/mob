@@ -172,7 +172,7 @@ pub async fn home(cx: &Cx) -> Result<impl View> {
     } else {
         None
     };
-    // Only about what the feed can show, so an empty one keeps its own line.
+    // An empty feed keeps its own line.
     let stale = match &changes {
         Some(changes) if !changes.is_empty() => crate::changelog::stale(db(cx)).await?,
         _ => Vec::new(),

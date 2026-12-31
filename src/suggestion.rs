@@ -104,6 +104,10 @@ impl Origin {
         Self::ALL.into_iter().find(|o| o.as_str() == value)
     }
 
+    const fn of(via_api: bool) -> Self {
+        if via_api { Self::Agents } else { Self::People }
+    }
+
     const fn via_api(self) -> bool {
         matches!(self, Self::Agents)
     }
@@ -148,11 +152,7 @@ impl Suggestion {
     }
 
     pub const fn origin(&self) -> Origin {
-        if self.via_api {
-            Origin::Agents
-        } else {
-            Origin::People
-        }
+        Origin::of(self.via_api)
     }
 
     pub fn author(&self) -> &str {
@@ -902,6 +902,13 @@ pub struct Hint {
     pub title: String,
     pub status: String,
     pub votes: i64,
+    pub via_api: bool,
+}
+
+impl Hint {
+    pub const fn origin(&self) -> Origin {
+        Origin::of(self.via_api)
+    }
 }
 
 /// A `to_tsquery` that matches any word of `text` as a prefix, or `None`
@@ -917,23 +924,31 @@ pub fn prefix_query(text: &str) -> Option<String> {
 }
 
 /// Up to five shown Suggestions whose titles share words with `title`, best
-/// first. `except` leaves out the Suggestion being edited.
-pub async fn similar(pool: &PgPool, title: &str, except: Option<i64>) -> sqlx::Result<Vec<Hint>> {
+/// first. `except` leaves out the Suggestion being edited; `origin` keeps
+/// only people's or agents'.
+pub async fn similar(
+    pool: &PgPool,
+    title: &str,
+    except: Option<i64>,
+    origin: Option<Origin>,
+) -> sqlx::Result<Vec<Hint>> {
     let Some(query) = prefix_query(title) else {
         return Ok(Vec::new());
     };
     sqlx::query_as(
-        "SELECT s.id, s.title, s.status, COALESCE(vc.votes, 0) AS votes
+        "SELECT s.id, s.title, s.status, COALESCE(vc.votes, 0) AS votes, s.via_api
          FROM suggestions s
          LEFT JOIN suggestion_vote_counts vc ON vc.suggestion_id = s.id,
               to_tsquery('english', $1) q
          WHERE s.deleted_at IS NULL AND s.search @@ q
            AND ($2::bigint IS NULL OR s.id <> $2)
+           AND ($3::boolean IS NULL OR s.via_api = $3)
          ORDER BY ts_rank(s.search, q) DESC, votes DESC, s.id DESC
          LIMIT 5",
     )
     .bind(query)
     .bind(except)
+    .bind(origin.map(Origin::via_api))
     .fetch_all(pool)
     .await
 }
@@ -950,7 +965,7 @@ pub async fn originals(pool: &PgPool, of: i64, query: &str, limit: i64) -> sqlx:
         prefix_query(query)
     };
     sqlx::query_as(
-        "SELECT s.id, s.title, s.status, COALESCE(vc.votes, 0) AS votes
+        "SELECT s.id, s.title, s.status, COALESCE(vc.votes, 0) AS votes, s.via_api
          FROM suggestions s
          LEFT JOIN suggestion_vote_counts vc ON vc.suggestion_id = s.id
          WHERE s.deleted_at IS NULL AND s.status <> 'duplicate' AND s.id <> $1
@@ -1399,10 +1414,13 @@ mod tests {
         let me = member(&pool, "mk").await;
         let a = write(&pool, me, "Show a request's CPU profile next to its trace").await;
         let _ = write(&pool, me, "Export a Hunt map as one HTML file").await;
-        let hits = similar(&pool, "cpu profil", None).await.unwrap();
+        let hits = similar(&pool, "cpu profil", None, None).await.unwrap();
         assert_eq!(hits.iter().map(|h| h.id).collect::<Vec<_>>(), [a]);
-        assert_eq!(similar(&pool, "cpu profil", Some(a)).await.unwrap(), []);
-        assert_eq!(similar(&pool, "", None).await.unwrap(), []);
+        assert_eq!(
+            similar(&pool, "cpu profil", Some(a), None).await.unwrap(),
+            []
+        );
+        assert_eq!(similar(&pool, "", None, None).await.unwrap(), []);
     }
 
     #[sqlx::test]

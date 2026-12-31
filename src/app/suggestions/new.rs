@@ -137,7 +137,7 @@ pub async fn new_suggestion(cx: &Cx, body: Body) -> Result<impl View> {
     let hints = if errors.is_empty() {
         Vec::new()
     } else {
-        suggestion::similar(pool, &draft.title, None).await?
+        suggestion::similar(pool, &draft.title, None, None).await?
     };
     let ordinal = match count + 1 {
         1 => "first",
@@ -369,6 +369,14 @@ mod tests {
         assert_eq!(status, 200);
         assert!(body.contains("<b>first of three</b>"), "{body}");
         assert!(body.contains(r#"value="rig" checked"#), "{body}");
+        // An API key alone makes nobody an agent.
+        sqlx::query(
+            "INSERT INTO api_keys (member_id, name, scopes)
+             SELECT id, 'script', '{suggestion.create}' FROM members",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
 
         let (status, location, _) =
             testing::send(&router, signed_in_post("/suggestions/new", "user_mk", FORM)).await;
@@ -378,6 +386,9 @@ mod tests {
         assert!(page.contains("<h1>Run Pot stacks on macOS</h1>"), "{page}");
         assert!(page.contains(r#"<span class="pname__text">Pot</span></a>"#));
         assert!(page.contains(r#"<span class="pname__text">Other</span></a>"#));
+        assert!(!page.contains(", an agent, "), "{page}");
+        let (_, _, list) = testing::send(&router, signed_in_get("/", "user_mk")).await;
+        assert!(list.contains("Run Pot stacks on macOS"), "{list}");
     }
 
     #[sqlx::test]
