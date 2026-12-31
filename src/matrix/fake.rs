@@ -456,6 +456,5 @@ fn create_room(world: &mut World, body: &Value) -> ResponseTemplate {
 fn percent_decode(segment: &str) -> String {
     url::form_urlencoded::parse(format!("x={}", segment.replace('+', "%2B")).as_bytes())
         .next()
-        .map(|(_, v)| v.into_owned())
-        .unwrap_or_default()
+        .map_or_default(|(_, v)| v.into_owned())
 }

@@ -693,8 +693,7 @@ mod tests {
         let kind = response
             .headers()
             .get("content-type")
-            .map(|v| v.to_str().unwrap().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|v| v.to_str().unwrap().to_owned());
         let bytes = response
             .into_body()
             .collect()

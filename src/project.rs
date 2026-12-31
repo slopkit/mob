@@ -273,12 +273,7 @@ pub struct ProjectForm {
 impl ProjectForm {
     /// The form filled from `fields` (a posted form).
     pub fn from_fields(fields: &std::collections::HashMap<String, String>) -> Self {
-        let get = |name: &str| {
-            fields
-                .get(name)
-                .map(|v| v.trim().to_owned())
-                .unwrap_or_default()
-        };
+        let get = |name: &str| fields.get(name).map_or_default(|v| v.trim().to_owned());
         Self {
             name: get("name"),
             slug: get("slug"),

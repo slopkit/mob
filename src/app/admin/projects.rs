@@ -120,17 +120,13 @@ pub async fn admin_projects(
     let may_delete = access(cx).await?.may_attempt(DELETE_PROJECT);
     let may_refresh = access(cx).await?.may_attempt(REFRESH_CHANGELOGS);
     let sources = changelog::sources(pool).await?;
-    let editing_sources: Vec<SourceRow> = panel
-        .editing
-        .as_ref()
-        .map(|p| {
-            sources
-                .iter()
-                .filter(|s| s.project_id == p.id)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+    let editing_sources: Vec<SourceRow> = panel.editing.as_ref().map_or_default(|p| {
+        sources
+            .iter()
+            .filter(|s| s.project_id == p.id)
+            .cloned()
+            .collect()
+    });
 
     Ok(view! {
         vk_page_header(attrs: attributes! {
@@ -530,7 +526,7 @@ async fn project_panel(
                     if has_errors {
                         vk_alert(variant: VkAlertVariant::Danger, attrs: attributes! { role="alert" }, "Fix the fields marked below.")
                     }
-                    <input type="hidden" name="id" value=(editing.as_ref().map(|p| p.id.to_string()).unwrap_or_default())>
+                    <input type="hidden" name="id" value=(editing.as_ref().map_or_default(|p| p.id.to_string()))>
                     vk_input(attrs: attributes! { error=(e_name.as_deref()) },
                         <label slot="label" for="p-name">"Name"</label>
                         <input id="p-name" name="name" value=(form.name.as_str()) maxlength="40" required=(true) autocomplete="off">
