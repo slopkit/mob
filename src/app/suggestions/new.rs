@@ -36,7 +36,7 @@ use crate::{
     db::db,
     member::current_member,
     project::{self, FieldErrors},
-    suggestion::{self, Draft, Hint, Status, TITLE_MAX},
+    suggestion::{self, Draft, Hint, Origin, Status, TITLE_MAX},
     ui::{
         project::project_name,
         suggestion::{home_url, status_badge, suggestion_url},
@@ -113,7 +113,7 @@ pub async fn new_suggestion(cx: &Cx, body: Body) -> Result<impl View> {
             Ok(_) if refused.is_some() => {}
             Ok(valid) => {
                 let decide = |n| access.allows(WRITE_SUGGESTION, &written(n));
-                match suggestion::create(pool, me.id, &valid, decide).await? {
+                match suggestion::create(pool, me.id, Origin::People, &valid, decide).await? {
                     Some(id) => {
                         let created = SuggestionCreated {
                             suggestion_id: id,

@@ -200,6 +200,7 @@ mod tests {
         assert_eq!(status, 201, "{json}");
         let id = json["id"].as_i64().unwrap();
         assert_eq!(json["author"], "mk");
+        assert_eq!(json["from"], "agents", "it came with a key");
         assert_eq!(json["projects"][0], "pot");
         assert!(
             json["url"]
@@ -252,6 +253,32 @@ mod tests {
         .await;
         assert_eq!(status, 200, "{json}");
         assert_eq!(json["suggestions"][0]["id"], id);
+
+        // Written on the hub by the same Member: a person's.
+        let on_the_hub =
+            crate::app::suggestions::tests::write(&pool, mk, "Run Pot on macOS", &["pot"]).await;
+        for (query, ids) in [
+            ("sort=new", vec![on_the_hub, id]),
+            ("from=people", vec![on_the_hub]),
+            ("from=agents", vec![id]),
+        ] {
+            let path = format!("/api/v1/suggestions?{query}");
+            let (status, json) = send(&router, call("GET", &path, None, None)).await;
+            assert_eq!(status, 200, "{json}");
+            let listed: Vec<i64> = json["suggestions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["id"].as_i64().unwrap())
+                .collect();
+            assert_eq!(listed, ids, "{query}");
+        }
+        let (status, _) = send(
+            &router,
+            call("GET", "/api/v1/suggestions?from=robots", None, None),
+        )
+        .await;
+        assert_eq!(status, 400);
     }
 
     #[sqlx::test]

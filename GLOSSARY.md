@@ -37,7 +37,7 @@ A SlopKit product (Rig, Pot, Hurl, Clown, …), or "Other" for anything outside 
 Where a Project sits in the pipeline: Build, Review, Test, Ship or Monitor, as slopkit.dev groups its products. The Projects page lists Projects by Phase; those without one ("Other" among them) come last.
 
 **Suggestion**
-A Member's proposal for a change to one or more Projects. It has a title, a description, a Status and Votes. A Member who is not a Contributor may write at most three Suggestions in total, counting ones since deleted.
+A Member's proposal for a change to one or more Projects. It has a title, a description, a Status and Votes. A Member who is not a Contributor may write at most three Suggestions in total, counting ones since deleted. One written through the API with an API key is an agent's; one written on the site is a person's. The lists show people's first and agents' in a tab of their own.
 
 **Vote**
 A Member's support for a Suggestion. A Member gives at most one Vote per Suggestion and may revoke it while voting is open. There is no limit on how many Suggestions a Member votes for. Voting closes when a Suggestion becomes Shipped, Duplicate or Rejected. A Vote given to a Duplicate counts toward its original, and the Member can revoke it there.

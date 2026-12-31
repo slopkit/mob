@@ -9,8 +9,11 @@ use topcoat::{
 };
 
 use crate::{
-    changelog::Entry,
-    components::vk_icon::vk_icon,
+    changelog::{Entry, Stale},
+    components::{
+        vk_callout::{VkCalloutVariant, vk_callout},
+        vk_icon::vk_icon,
+    },
     ui::{
         project::{NameStyle, project_name},
         suggestion::{project_url, suggestion_url},
@@ -110,6 +113,52 @@ pub async fn changes_feed(cx: &Cx, entries: Vec<Entry>, show_project: bool) -> R
     })
 }
 
+/// "10 Dec 2026" for the Project read longest ago; `None` when one was never
+/// read.
+fn read_last(stale: &[Stale]) -> Option<String> {
+    let since: Option<Vec<_>> = stale.iter().map(|s| s.since).collect();
+    since?
+        .into_iter()
+        .min()
+        .map(|at| long_date(at.date_naive()))
+}
+
+/// "Pot", "Pot and Hunt", "Pot, Hunt and Jetlag", "Pot, Hunt and 4 others".
+fn names(stale: &[Stale]) -> String {
+    let names: Vec<&str> = stale.iter().map(|s| s.name.as_str()).collect();
+    match names.as_slice() {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [most @ .., last] if names.len() <= 4 => format!("{} and {last}", most.join(", ")),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} others", rest.len()),
+    }
+}
+
+/// What a reader is told while release notes may be behind.
+pub fn stale_text(stale: &[Stale]) -> String {
+    let names = names(stale);
+    match read_last(stale) {
+        Some(day) => format!(
+            "Newer releases of {names} may be missing. Mob last read these notes on {day} and keeps trying."
+        ),
+        None => format!(
+            "Releases of {names} may be missing. Mob could not read these notes yet and keeps trying."
+        ),
+    }
+}
+
+/// Says that release notes may be behind; nothing while all are fresh.
+#[component]
+pub async fn stale_notice(cx: &Cx, stale: Vec<Stale>) -> Result<impl View> {
+    Ok(view! {
+        if !stale.is_empty() {
+            vk_callout(variant: VkCalloutVariant::Muted, attrs: attributes! { icon="alert_circle" class="cl-stale" role="status" },
+                (stale_text(&stale))
+            )
+        }
+    })
+}
+
 /// `just now`, `5 min ago`, `3 h ago`, `2 days ago`.
 pub fn ago(when: chrono::DateTime<chrono::Utc>) -> String {
     let minutes = (chrono::Utc::now() - when).num_minutes();
@@ -118,5 +167,39 @@ pub fn ago(when: chrono::DateTime<chrono::Utc>) -> String {
         1..60 => format!("{minutes} min ago"),
         60..2880 => format!("{} h ago", minutes / 60),
         _ => format!("{} days ago", minutes / 1440),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone as _, Utc};
+
+    use super::*;
+
+    fn stale(name: &str, day: Option<u32>) -> Stale {
+        Stale {
+            slug: name.to_lowercase(),
+            name: name.to_owned(),
+            since: day.map(|d| Utc.with_ymd_and_hms(2026, 12, d, 7, 22, 0).unwrap()),
+        }
+    }
+
+    #[test]
+    fn the_notice_names_the_projects_and_the_oldest_read() {
+        assert_eq!(
+            stale_text(&[stale("Pot", Some(12)), stale("Hunt", Some(10))]),
+            "Newer releases of Pot and Hunt may be missing. Mob last read these notes on 10 Dec 2026 and keeps trying."
+        );
+        assert!(stale_text(&[stale("Pot", None)]).contains("could not read these notes yet"));
+    }
+
+    #[test]
+    fn a_long_list_of_projects_is_cut_short() {
+        let all: Vec<Stale> = ["Pot", "Hunt", "Jetlag", "Decoy", "Rig"]
+            .map(|n| stale(n, Some(10)))
+            .to_vec();
+        assert_eq!(names(&all[..1]), "Pot");
+        assert_eq!(names(&all[..4]), "Pot, Hunt, Jetlag and Decoy");
+        assert_eq!(names(&all), "Pot, Hunt and 3 others");
     }
 }

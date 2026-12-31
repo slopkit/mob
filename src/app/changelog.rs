@@ -13,14 +13,19 @@ use topcoat::{
 
 use crate::{
     access::{Facts, Operation, permission::CHANGELOG, require},
-    changelog::{Kind, Locations, attach_shipped, for_project, latest, projects_with_releases},
+    changelog::{
+        Kind, Locations, attach_shipped, for_project, latest, projects_with_releases, stale,
+    },
     components::{
         vk_empty::vk_empty, vk_icon::vk_icon, vk_page_header::vk_page_header,
         vk_segmented::vk_segmented,
     },
     db::db,
     project,
-    ui::{changelog::release_list, project::project_name},
+    ui::{
+        changelog::{release_list, stale_notice},
+        project::project_name,
+    },
 };
 
 /// Read the Changelogs, on their page, the Project pages and the front page.
@@ -52,6 +57,10 @@ pub async fn changelog_page(
         None => latest(pool, ALL_LIMIT).await?,
     };
     attach_shipped(pool, &mut entries).await?;
+    let mut stale = stale(pool).await?;
+    if let Some(p) = &chosen {
+        stale.retain(|s| s.slug == p.slug);
+    }
     let base = href!(changelog_page).resolve(cx);
     let chips = chips(&base, &all, &with_releases, chosen.as_ref());
     let sources: Vec<(String, String)> = chosen
@@ -100,6 +109,7 @@ pub async fn changelog_page(
                     }
                 )
             }
+            stale_notice(stale: stale.clone())
             if entries.is_empty() {
                 vk_empty(attrs: attributes! {
                     title=(empty_title)
@@ -234,6 +244,44 @@ mod tests {
             1,
             "only 0.4.0 lists it"
         );
+    }
+
+    #[sqlx::test]
+    async fn a_changelog_that_stands_still_says_so(pool: PgPool) {
+        use crate::changelog::tests::age;
+        let gitlab = gitlab_with_fixtures();
+        for slug in ["pot", "hurl"] {
+            let p = crate::project::find_by_slug(&pool, slug).await.unwrap();
+            Changelogs::new(Arc::new(gitlab.clone()))
+                .refresh(&pool, &p.unwrap())
+                .await
+                .unwrap();
+        }
+        let router = testing::router(pool.clone());
+        let behind = "may be missing";
+        for path in ["/changelog", "/"] {
+            let (_, body) = testing::get(&router, path).await;
+            assert!(!body.contains(behind), "{path} is fresh");
+        }
+
+        age(&pool, 30).await;
+        sqlx::query(
+            "UPDATE changelog_sources SET fetched_at = now()
+             WHERE project_id = (SELECT id FROM projects WHERE slug = 'hurl')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for path in ["/changelog", "/changelog?project=pot", "/"] {
+            let (_, body) = testing::get(&router, path).await;
+            assert!(
+                body.contains("Newer releases of Pot may be missing"),
+                "{path}"
+            );
+            assert!(body.contains("0.5.0"), "{path} keeps the last good copy");
+        }
+        let (_, body) = testing::get(&router, "/changelog?project=hurl").await;
+        assert!(!body.contains(behind), "Hurl is fresh");
     }
 
     #[sqlx::test]

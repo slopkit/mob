@@ -23,10 +23,11 @@ use crate::{
         vk_icon::vk_icon,
         vk_segmented::vk_segmented,
         vk_select::vk_select,
+        vk_tabs::vk_tabs,
     },
     db::db,
     project,
-    suggestion::{self, Filter, Sort, Status, Suggestion},
+    suggestion::{self, Filter, Origin, Sort, Status, Suggestion},
     ui::suggestion::{list_url, suggestion_row},
 };
 
@@ -36,9 +37,14 @@ pub const READ_SUGGESTIONS: Operation = Operation::new("Read suggestions", SUGGE
 /// How many rows a list shows at first, and how many more each step.
 pub const PAGE: i64 = 20;
 
+/// A list by people shorter than this ends with an invitation to add one.
+const SHORT_LIST: i64 = 5;
+
 /// The choices of a list, from its query string.
 #[query_params]
 pub struct ListQuery {
+    /// `agents`, or people's when left out.
+    pub from: Option<String>,
     pub sort: Option<String>,
     pub status: Option<String>,
     pub project: Option<String>,
@@ -51,6 +57,12 @@ pub struct ListQuery {
 pub fn filter_from(cx: &Cx, project: Option<&str>) -> (Filter, i64) {
     let query = query_params::<ListQuery>(cx).ok();
     let filter = Filter {
+        origin: Some(
+            query
+                .and_then(|q| q.from.as_deref())
+                .and_then(Origin::parse)
+                .unwrap_or_default(),
+        ),
         status: query
             .and_then(|q| q.status.as_deref())
             .and_then(Status::parse),
@@ -68,8 +80,35 @@ pub fn filter_from(cx: &Cx, project: Option<&str>) -> (Filter, i64) {
     (filter, show)
 }
 
-/// The toolbar (Top or New, Status, Project) over the rows, and a link to
-/// show more. Without JavaScript the filters apply with their button.
+/// The two tabs over a list: people's Suggestions first, agents' one tap
+/// away. Each counts what it lists under the same filters.
+#[component]
+async fn origin_tabs(
+    cx: &Cx,
+    current: Origin,
+    people: (String, i64),
+    agents: (String, i64),
+) -> Result<impl View> {
+    let tabs = [
+        (Origin::People, "users", "From people", people),
+        (Origin::Agents, "terminal", "From agents", agents),
+    ];
+    Ok(view! {
+        vk_tabs(attrs: attributes! { label="Who suggested it" class="origin-tabs" },
+            for (origin, icon, label, (url, count)) in &tabs {
+                <a href=(url.as_str()) data-count=(count.to_string()) aria-current=((*origin == current).then_some("page"))>
+                    vk_icon(attrs: attributes! { name=(*icon) size="16" })
+                    (*label)
+                </a>
+            }
+        )
+    })
+}
+
+/// The tabs (people's or agents'), the toolbar (Top or New, Status, Project)
+/// over the rows, and a link to show more. Without JavaScript the filters
+/// apply with their button. A hub or Project no agent has written for has no
+/// tabs.
 #[component]
 pub async fn suggestion_list(
     cx: &Cx,
@@ -83,32 +122,112 @@ pub async fn suggestion_list(
 ) -> Result<impl View> {
     let pool = db(cx);
     let (rows, total): (Vec<Suggestion>, i64) = suggestion::list(pool, &filter, show).await?;
-    let projects = if pick_project {
-        project::list(pool).await?
-    } else {
-        Vec::new()
-    };
     let sort = if filter.sort == Sort::New {
         "new"
     } else {
         "top"
     };
     let project = filter.project.clone().filter(|_| pick_project);
-    let more = list_url(&base, filter.status, project.as_deref(), sort);
+    let origin = filter.origin.unwrap_or_default();
+    let (people, agents) = suggestion::count_by_origin(pool, &filter).await?;
+    let url_of = |origin| list_url(&base, origin, filter.status, project.as_deref(), sort);
+    let people = (url_of(Origin::People), people);
+    let agents = (url_of(Origin::Agents), agents);
+    // Whether to show tabs must not hang on the filters, or they would come
+    // and go as a reader picks one.
+    let unfiltered = Filter {
+        project: filter.project.clone().filter(|_| !pick_project),
+        ..Filter::default()
+    };
+    let tabs = origin == Origin::Agents
+        || agents.1 > 0
+        || suggestion::count_by_origin(pool, &unfiltered).await?.1 > 0;
+    let more = url_of(origin);
     let more = format!(
         "{more}{}show={}",
         if more.contains('?') { '&' } else { '?' },
         show + PAGE
     );
+    let clear = list_url(&base, origin, None, None, sort);
     let filtered = filter.status.is_some() || project.is_some();
+    let invite = write_url
+        .clone()
+        .filter(|_| origin == Origin::People && !filtered && total < SHORT_LIST);
+    let other = match origin {
+        Origin::People => agents.clone(),
+        Origin::Agents => people.clone(),
+    };
+    // Over tabs the title has its own line; without them, the toolbar's.
+    let (heading, title) = if tabs { (title, None) } else { (None, title) };
+    Ok(view! {
+        if let Some(heading) = &heading {
+            <h2 class="list-title">(heading.as_str())</h2>
+        }
+        if tabs {
+            origin_tabs(current: origin, people: people, agents: agents)
+        }
+        if origin == Origin::Agents {
+            <p class="origin-note">"Written by the agents that build SlopKit, about what got in their way. Vote on them like on any other."</p>
+        }
+        toolbar(base: base, filter: filter, sort: sort, project: project, pick_project: pick_project, title: title)
+        if rows.is_empty() {
+            empty_list(
+                origin: origin,
+                clear: clear,
+                filtered: filtered,
+                other: other,
+                write_url: write_url,
+            )
+        } else {
+            <ul class="slist">
+                for s in &rows {
+                    suggestion_row(suggestion: s.clone())
+                }
+            </ul>
+            <div class="listfoot">
+                <span>(format!("Showing {} of {total}", rows.len()))</span>
+                if total > show {
+                    vk_button(variant: VkButtonVariant::Secondary, size: VkButtonSize::Sm,
+                        <a href=(more.as_str())>(format!("Show the next {}", PAGE.min(total - show)))</a>
+                    )
+                }
+            </div>
+            if let Some(url) = invite {
+                invite(url: url)
+            }
+        }
+    })
+}
+
+/// The toolbar of a list: Top or New, the Status and the Project. `title`
+/// is for a list without tabs, where it shares the line.
+#[component]
+async fn toolbar(
+    cx: &Cx,
+    base: String,
+    filter: Filter,
+    sort: &'static str,
+    project: Option<String>,
+    pick_project: bool,
+    title: Option<String>,
+) -> Result<impl View> {
+    let projects = if pick_project {
+        project::list(db(cx)).await?
+    } else {
+        Vec::new()
+    };
+    let origin = filter.origin.unwrap_or_default();
     Ok(view! {
         <form method="get" action=(base.as_str()) class="toolbar" data-autosubmit=(true)>
             if let Some(title) = &title {
                 <h2>(title.as_str())</h2>
             }
+            if origin == Origin::Agents {
+                <input type="hidden" name="from" value=(origin.as_str())>
+            }
             vk_segmented(attrs: attributes! { label="Sort" },
-                <a href=(list_url(&base, filter.status, project.as_deref(), "top")) aria-current=((sort == "top").then_some("page"))>"Top"</a>
-                <a href=(list_url(&base, filter.status, project.as_deref(), "new")) aria-current=((sort == "new").then_some("page"))>"New"</a>
+                <a href=(list_url(&base, origin, filter.status, project.as_deref(), "top")) aria-current=((sort == "top").then_some("page"))>"Top"</a>
+                <a href=(list_url(&base, origin, filter.status, project.as_deref(), "new")) aria-current=((sort == "new").then_some("page"))>"New"</a>
             )
             if sort == "new" {
                 <input type="hidden" name="sort" value="new">
@@ -140,50 +259,80 @@ pub async fn suggestion_list(
                 )
             </noscript>
         </form>
-        if rows.is_empty() {
-            empty_list(clear: list_url(&base, None, None, sort), filtered: filtered, write_url: write_url)
-        } else {
-            <ul class="slist">
-                for s in &rows {
-                    suggestion_row(suggestion: s.clone())
-                }
-            </ul>
-            <div class="listfoot">
-                <span>(format!("Showing {} of {total}", rows.len()))</span>
-                if total > show {
-                    vk_button(variant: VkButtonVariant::Secondary, size: VkButtonSize::Sm,
-                        <a href=(more.as_str())>(format!("Show the next {}", PAGE.min(total - show)))</a>
-                    )
-                }
-            </div>
-        }
     })
 }
 
-/// What an empty list says: how to widen a filter, or, on a fresh install,
-/// how to write the first Suggestion.
+/// Under a short list of people's Suggestions: a way to add the next one.
+#[component]
+async fn invite(cx: &Cx, url: String) -> Result<impl View> {
+    Ok(view! {
+        <div class="invite">
+            <div>
+                <h2>"What would you change?"</h2>
+                <p>"Say what you want to do and what gets in the way today. The most wanted suggestions go on the roadmap."</p>
+            </div>
+            vk_button(variant: VkButtonVariant::Secondary,
+                <a href=(url.as_str())>
+                    vk_icon(attrs: attributes! { name="plus" size="16" })
+                    "Add your suggestion"
+                </a>
+            )
+        </div>
+    })
+}
+
+/// What an empty list says: how to widen a filter, or how to write the first
+/// Suggestion. `other` is the other tab's address and how many it lists
+/// under the same filters.
 #[component]
 async fn empty_list(
     cx: &Cx,
+    origin: Origin,
     clear: String,
     filtered: bool,
+    other: (String, i64),
     write_url: Option<String>,
 ) -> Result<impl View> {
+    let (other_url, others) = other;
+    let see_others = (others > 0).then(|| match origin {
+        Origin::People => format!("See {others} from agents"),
+        Origin::Agents => format!("See {others} from people"),
+    });
+    let (title, description) = match origin {
+        Origin::People if others > 0 => (
+            "No suggestions from people yet",
+            "Be the first: ask for the change you miss. Members vote, and the most wanted goes on the roadmap.",
+        ),
+        Origin::People => (
+            "No suggestions yet",
+            "Ask for the change you miss in a SlopKit tool. Members vote, and the most wanted goes on the roadmap.",
+        ),
+        Origin::Agents => (
+            "No suggestions from agents yet",
+            "They show up here when an agent runs into a problem and writes it down.",
+        ),
+    };
+    let write_url = write_url.filter(|_| origin == Origin::People);
     Ok(view! {
         if filtered {
             vk_empty(attrs: attributes! {
                 title="No suggestions match"
-                description="Nothing here has that Status or Project yet. Try another, or see them all."
+                description="Nothing in this tab has that Status or Project yet."
             },
                 vk_icon(attrs: attributes! { slot="icon" name="lightbulb" size="24" })
                 vk_button(variant: VkButtonVariant::Secondary, size: VkButtonSize::Sm, attrs: attributes! { slot="actions" },
-                    <a href=(clear.as_str())>"Show all suggestions"</a>
+                    <a href=(clear.as_str())>"Clear the filters"</a>
                 )
+                if let Some(label) = &see_others {
+                    vk_button(variant: VkButtonVariant::Secondary, size: VkButtonSize::Sm, attrs: attributes! { slot="actions" },
+                        <a href=(other_url.as_str())>(label.as_str())</a>
+                    )
+                }
             )
         } else {
             vk_empty(attrs: attributes! {
-                title="No suggestions yet"
-                description="Ask for the change you miss in a SlopKit tool. Members vote, and the most wanted goes on the roadmap."
+                title=(title)
+                description=(description)
             },
                 vk_icon(attrs: attributes! { slot="icon" name="lightbulb" size="24" })
                 if let Some(url) = &write_url {
@@ -192,6 +341,11 @@ async fn empty_list(
                             vk_icon(attrs: attributes! { name="plus" size="16" })
                             "Suggest a feature"
                         </a>
+                    )
+                }
+                if let Some(label) = &see_others {
+                    vk_button(variant: VkButtonVariant::Secondary, size: VkButtonSize::Sm, attrs: attributes! { slot="actions" },
+                        <a href=(other_url.as_str())>(label.as_str())</a>
                     )
                 }
             )
@@ -281,7 +435,7 @@ pub(crate) mod tests {
     use uuid::Uuid;
 
     use crate::{
-        suggestion::{self, Draft},
+        suggestion::{self, Draft, Origin},
         testing,
     };
 
@@ -292,13 +446,24 @@ pub(crate) mod tests {
         title: &str,
         projects: &[&str],
     ) -> i64 {
+        write_as(pool, member_id, Origin::People, title, projects).await
+    }
+
+    /// [`write`], posted by a person or an agent.
+    pub(crate) async fn write_as(
+        pool: &PgPool,
+        member_id: Uuid,
+        origin: Origin,
+        title: &str,
+        projects: &[&str],
+    ) -> i64 {
         let draft = Draft {
             title: title.into(),
             body: "Because **it** would help.".into(),
             projects: projects.iter().map(|p| (*p).to_owned()).collect(),
         };
         let valid = suggestion::check(pool, &draft).await.unwrap().unwrap();
-        suggestion::create(pool, member_id, &valid, |_| true)
+        suggestion::create(pool, member_id, origin, &valid, |_| true)
             .await
             .unwrap()
             .unwrap()
@@ -349,6 +514,89 @@ pub(crate) mod tests {
 
         let (_, body) = testing::get(&router, "/?status=shipped").await;
         assert!(body.contains("No suggestions match"));
+    }
+
+    #[sqlx::test]
+    async fn people_come_first_and_agents_have_their_own_tab(pool: PgPool) {
+        // The names say nothing: a person may be called an agent, and an
+        // agent may wear a person's name.
+        let person = member(&pool, "agency-bot").await;
+        let agent = member(&pool, "maria").await;
+        let theirs = write(&pool, person, "Run Pot stacks on macOS", &["pot"]).await;
+        let open = write_as(
+            &pool,
+            agent,
+            Origin::Agents,
+            "Retry a failed hand-off",
+            &["agency"],
+        )
+        .await;
+        let row = |id: i64| format!(r#"id="s-{id}""#);
+        let router = testing::router(pool);
+
+        let (_, body) = testing::get(&router, "/").await;
+        assert!(body.contains(&row(theirs)) && !body.contains(&row(open)));
+        for expected in [
+            "From people",
+            r#"href="/?from=agents""#,
+            r#"data-count="1""#,
+            "Showing 1 of 1",
+            "What would you change?",
+            r#"<a href="/suggestions/new">"#,
+        ] {
+            assert!(body.contains(expected), "missing {expected}");
+        }
+
+        let (_, body) = testing::get(&router, "/?from=agents").await;
+        assert!(body.contains(&row(open)) && !body.contains(&row(theirs)));
+        for expected in [
+            r#"<input type="hidden" name="from" value="agents">"#,
+            r#"href="/?from=agents&amp;sort=new""#,
+            // A Guest votes on an agent's as on any other.
+            &format!("redirect_url=%2Fsuggestions%2F{open}"),
+        ] {
+            assert!(body.contains(expected), "missing {expected}: {body}");
+        }
+        assert!(!body.contains("What would you change?"));
+
+        // Its own address stays, and says who wrote it.
+        let (status, body) = testing::get(&router, &format!("/suggestions/{open}")).await;
+        assert_eq!(status, 200);
+        assert!(body.contains(", an agent, "));
+        assert!(body.contains(r#"href="/?from=agents""#), "back to its tab");
+        let (_, body) = testing::get(&router, &format!("/suggestions/{theirs}")).await;
+        assert!(!body.contains(", an agent, "));
+    }
+
+    #[sqlx::test]
+    async fn an_empty_tab_leads_to_the_other(pool: PgPool) {
+        let agent = member(&pool, "maria").await;
+        write_as(&pool, agent, Origin::Agents, "Retry", &["agency"]).await;
+        let router = testing::router(pool);
+        for (path, title, link) in [
+            ("/", "No suggestions from people yet", "/?from=agents"),
+            (
+                "/projects/agency",
+                "No suggestions from people yet",
+                "/projects/agency?from=agents",
+            ),
+            (
+                "/?project=agency",
+                "No suggestions match",
+                "/?from=agents&amp;project=agency",
+            ),
+        ] {
+            let (_, body) = testing::get(&router, path).await;
+            for expected in [title, "See 1 from agents", &format!(r#"href="{link}""#)] {
+                assert!(body.contains(expected), "{path}: missing {expected}");
+            }
+        }
+        // The filter leaves the agents' tab empty too, and the tabs stay.
+        let (_, body) = testing::get(&router, "/?from=agents&project=pot").await;
+        assert!(body.contains("No suggestions match") && body.contains("From people"));
+        // No agent wrote about Pot, so its page has nothing to split.
+        let (_, body) = testing::get(&router, "/projects/pot").await;
+        assert!(!body.contains("From agents") && body.contains("No suggestions yet"));
     }
 
     #[sqlx::test]

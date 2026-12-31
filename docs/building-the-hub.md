@@ -120,7 +120,7 @@ H5–H8 only need to declare their Operations.
 
 | Path | Page | Operation |
 | --- | --- | --- |
-| `/` | the list, with Status and Project filters, Top or New | `READ_SUGGESTIONS` (`suggestion.read`) |
+| `/` | the list, with Status and Project filters, Top or New; `?from=agents` is the agents' tab | `READ_SUGGESTIONS` (`suggestion.read`) |
 | `/roadmap` | the read-only board | `READ_SUGGESTIONS` |
 | `/projects/{slug}` | the Project's list | `READ_PROJECTS` |
 | `/suggestions/new` | write | `WRITE_SUGGESTION` (`suggestion.create`) |
@@ -149,6 +149,7 @@ The Operations live in `app::suggestions`, `app::suggestions::new` and `app::sug
   - `status` is one of `open`, `roadmap`, `shipped`, `duplicate` or `rejected`. Exactly the detail its Status needs is set: `shipped_version`, `rejected_reason` or `duplicate_of`. CHECK constraints enforce this.
   - `deleted_at` marks a deleted Suggestion. Rows are never removed, so deleted ones still count toward the cap. Every query that shows Suggestions filters `deleted_at IS NULL`, and `suggestion::find` does too.
   - `search` is a generated `tsvector` over the title.
+  - `via_api` says the Suggestion came in through `POST /api/v1/suggestions`, so an agent wrote it. Code reads it as `Suggestion::origin()`: `Origin::People` or `Origin::Agents`. Nothing edits it later, and a name never decides it. The migration that added it sorted the older rows by their author's API keys, since nothing had recorded how a Suggestion came in.
 - **`suggestion_projects`:** one or more per Suggestion. Deleting a Project moves Suggestions left without one to "Other".
 - **`suggestion_revisions`:** the version an edit replaced (title, body, Project names) with `editor_id` and `edited_at`. `suggestion::update` writes it; an edit that changes nothing writes nothing.
 - **`suggestion_status_changes`:** who set which Status, with its detail, and when. `suggestion::set_status` writes it.
@@ -302,7 +303,9 @@ H7 added the comment count (`.srow__comments`) to `.srow__meta`.
 
 `roadmap_tile` is the Roadmap card. `status_badge` and `status_note` give every Status its icon (Open lightbulb, On roadmap map, Shipped rocket, Duplicate copy, Rejected ban); never a dot.
 
-The list with its toolbar is `app::suggestions::suggestion_list(base, filter, show, pick_project, title)`, and `filter_from(cx, project)` reads `?sort=&status=&project=&show=`.
+The list with its toolbar is `app::suggestions::suggestion_list(base, filter, show, pick_project, title, write_url)`, and `filter_from(cx, project)` reads `?from=&sort=&status=&project=&show=`.
+
+It has two tabs, "From people" (first, and what an address without `from` opens) and "From agents" (`?from=agents`), each with its count under the current filters. A hub or Project no agent has written for has no tabs. An unfiltered people's list shorter than five ends with an invitation to write. The Roadmap, search, similar titles and My suggestions mix both.
 
 ## Chat rooms (M2)
 
@@ -330,6 +333,8 @@ The list with its toolbar is `app::suggestions::suggestion_list(base, filter, sh
 
 - **Cache only:** pages read `changelog_releases` through `changelog::latest`, `for_project` and `projects_with_releases`. Nothing fetches during a request.
 - **Refresh:** `Changelogs::spawn` refreshes every Project at start and every 15 minutes; Admins refresh all or one Project from `/admin/projects` (`changelog.refresh`). Fetches send `If-None-Match` / `If-Modified-Since`. A failed fetch, or a new copy that doesn't parse, keeps the last good copy in `changelog_sources` and stores the error, which the admin table and the Project's edit panel show.
+- **When a source fails:** each refresh logs one warning that names the failing sources. A source not read for two hours (`changelog::STALE_AFTER`) is stale: `GET /health/changelogs` answers `503` with the stale Projects and when each was last read, and `/changelog` and the front page's "Latest changes" say since when they stand still. `/health`, the probe, stays `ok`, so a GitLab outage never restarts the hub.
+- **DNS:** fetches resolve names through `changelog::dns::Ipv4Fallback`. The release binary is static, and musl's resolver fails a lookup when the IPv6 half of the answer is an error. The cluster's DNS answers that way for GitLab, which stopped every Changelog from 10 to 31 December 2026.
 - **Sources:** `CHANGELOG.md` comes from `<repo>/-/raw/HEAD/CHANGELOG.md` (that endpoint sends an ETag), Releases from `/api/v4/projects/<path>/releases`. With `both`, the file's releases win and take the GitLab Release link of the same version.
 - **Rendering:** `changelog::render` turns Markdown into HTML through an allowlist (ammonia). Images become links, relative links point into the repository, and headings sit below the release's own `<h3>` sections. The stored HTML is inserted with `Unescaped`, so only ever store what `render` produced.
 - **Shipped Suggestions:** `changelog::attach_shipped(pool, &mut entries)` fills each release's `shipped` with the Shipped Suggestions about its Project whose `shipped_version` matches. Both sides go through `parse::normalize_version` (`v0.4.0`, `pot-v0.4.0` → `0.4.0`). `/changelog` shows them in a box on top of the release.

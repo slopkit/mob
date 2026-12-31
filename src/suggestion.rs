@@ -79,6 +79,36 @@ impl Status {
     }
 }
 
+/// Who wrote a Suggestion: a person on the hub, or an agent through the JSON
+/// API with an API key. Decided by how it was posted (`suggestions.via_api`),
+/// never by the author's name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Origin {
+    #[default]
+    People,
+    Agents,
+}
+
+impl Origin {
+    pub const ALL: [Self; 2] = [Self::People, Self::Agents];
+
+    /// The value in URLs and in the API.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::People => "people",
+            Self::Agents => "agents",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| o.as_str() == value)
+    }
+
+    const fn via_api(self) -> bool {
+        matches!(self, Self::Agents)
+    }
+}
+
 /// A Suggestion with what its row and page show.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct Suggestion {
@@ -88,6 +118,8 @@ pub struct Suggestion {
     /// `None` once the author is deleted.
     pub author_name: Option<String>,
     pub author_image: Option<String>,
+    /// Written through the JSON API; read it through [`Suggestion::origin`].
+    pub via_api: bool,
     pub title: String,
     /// Markdown source; show it through [`crate::markdown::render`].
     pub body: String,
@@ -113,6 +145,14 @@ pub struct Suggestion {
 impl Suggestion {
     pub fn status(&self) -> Status {
         Status::parse(&self.status).unwrap_or(Status::Open)
+    }
+
+    pub const fn origin(&self) -> Origin {
+        if self.via_api {
+            Origin::Agents
+        } else {
+            Origin::People
+        }
     }
 
     pub fn author(&self) -> &str {
@@ -144,7 +184,7 @@ const SELECT: &str = "
     SELECT s.id, s.author_id,
            CASE WHEN m.deleted_at IS NULL THEN m.username END AS author_name,
            CASE WHEN m.deleted_at IS NULL THEN m.image_url END AS author_image,
-           s.title, s.body, s.status, s.shipped_version, s.rejected_reason,
+           s.via_api, s.title, s.body, s.status, s.shipped_version, s.rejected_reason,
            s.duplicate_of, o.title AS original_title,
            (o.deleted_at IS NOT NULL) AS original_deleted,
            COALESCE(vc.votes, 0) AS votes,
@@ -227,11 +267,23 @@ impl Sort {
 /// Which Suggestions a list shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
+    /// `None` lists both.
+    pub origin: Option<Origin>,
     pub status: Option<Status>,
     /// A Project's slug.
     pub project: Option<String>,
     pub sort: Sort,
 }
+
+/// `$1` is a Status, `$2` a Project's slug and `$3` [`Origin::via_api`]; NULL
+/// matches any.
+const MATCHES: &str = "
+    WHERE s.deleted_at IS NULL
+      AND ($1::text IS NULL OR s.status = $1)
+      AND ($2::text IS NULL OR EXISTS (
+          SELECT 1 FROM suggestion_projects sp JOIN projects p ON p.id = sp.project_id
+          WHERE sp.suggestion_id = s.id AND p.slug = $2))
+      AND ($3::boolean IS NULL OR s.via_api = $3)";
 
 /// One page of a list: `limit` Suggestions and how many match in all.
 pub async fn list(
@@ -239,28 +291,39 @@ pub async fn list(
     filter: &Filter,
     limit: i64,
 ) -> sqlx::Result<(Vec<Suggestion>, i64)> {
-    const WHERE: &str = "
-        WHERE s.deleted_at IS NULL
-          AND ($1::text IS NULL OR s.status = $1)
-          AND ($2::text IS NULL OR EXISTS (
-              SELECT 1 FROM suggestion_projects sp JOIN projects p ON p.id = sp.project_id
-              WHERE sp.suggestion_id = s.id AND p.slug = $2))";
     let status = filter.status.map(Status::as_str);
+    let via_api = filter.origin.map(Origin::via_api);
     let rows = sqlx::query_as(&format!(
-        "{SELECT} {WHERE} ORDER BY {} LIMIT $3",
+        "{SELECT} {MATCHES} ORDER BY {} LIMIT $4",
         filter.sort.order_by()
     ))
     .bind(status)
     .bind(&filter.project)
+    .bind(via_api)
     .bind(limit)
     .fetch_all(pool)
     .await?;
-    let total = sqlx::query_scalar(&format!("SELECT count(*) FROM suggestions s {WHERE}"))
+    let total = sqlx::query_scalar(&format!("SELECT count(*) FROM suggestions s {MATCHES}"))
         .bind(status)
         .bind(&filter.project)
+        .bind(via_api)
         .fetch_one(pool)
         .await?;
     Ok((rows, total))
+}
+
+/// How many Suggestions match, by people and by agents, whatever
+/// `filter.origin` says.
+pub async fn count_by_origin(pool: &PgPool, filter: &Filter) -> sqlx::Result<(i64, i64)> {
+    sqlx::query_as(&format!(
+        "SELECT count(*) FILTER (WHERE NOT s.via_api), count(*) FILTER (WHERE s.via_api)
+         FROM suggestions s {MATCHES}"
+    ))
+    .bind(filter.status.map(Status::as_str))
+    .bind(&filter.project)
+    .bind(None::<bool>)
+    .fetch_one(pool)
+    .await
 }
 
 // ---------- My suggestions ----------
@@ -441,13 +504,15 @@ pub async fn check(pool: &PgPool, draft: &Draft) -> sqlx::Result<Result<Valid, F
     }))
 }
 
-/// Stores a new Suggestion by `author`, if `allowed(written)` says yes for
+/// Stores a new Suggestion by `author`, posted by a person or an agent
+/// (`origin`), if `allowed(written)` says yes for
 /// the number of Suggestions they have written so far (deleted ones
 /// included). The count and the insert run under a lock on the author, so
 /// two posts at once cannot both pass a cap. `None` means refused.
 pub async fn create(
     pool: &PgPool,
     author: Uuid,
+    origin: Origin,
     valid: &Valid,
     allowed: impl FnOnce(i64) -> bool,
 ) -> sqlx::Result<Option<i64>> {
@@ -464,9 +529,11 @@ pub async fn create(
         return Ok(None);
     }
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO suggestions (author_id, title, body) VALUES ($1, $2, $3) RETURNING id",
+        "INSERT INTO suggestions (author_id, via_api, title, body)
+         VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(author)
+    .bind(origin.via_api())
     .bind(&valid.title)
     .bind(&valid.body)
     .fetch_one(&mut *tx)
@@ -927,7 +994,10 @@ mod tests {
 
     async fn write(pool: &PgPool, author: Uuid, title: &str) -> i64 {
         let v = valid(pool, title, &["pot"]).await;
-        create(pool, author, &v, |_| true).await.unwrap().unwrap()
+        create(pool, author, Origin::People, &v, |_| true)
+            .await
+            .unwrap()
+            .unwrap()
     }
 
     /// The Member Role's grant: under the cap.
@@ -995,14 +1065,16 @@ mod tests {
         let v = valid(&pool, "Run Pot stacks on macOS", &["pot", "other"]).await;
         for _ in 0..CAP {
             assert!(
-                create(&pool, me, &v, may_write(&access))
+                create(&pool, me, Origin::People, &v, may_write(&access))
                     .await
                     .unwrap()
                     .is_some()
             );
         }
         assert_eq!(
-            create(&pool, me, &v, may_write(&access)).await.unwrap(),
+            create(&pool, me, Origin::People, &v, may_write(&access))
+                .await
+                .unwrap(),
             None
         );
         assert_eq!(written_by(&pool, me).await.unwrap(), CAP);
@@ -1019,7 +1091,9 @@ mod tests {
         }
         let v = valid(&pool, "One more", &["pot"]).await;
         assert_eq!(
-            create(&pool, me, &v, may_write(&access)).await.unwrap(),
+            create(&pool, me, Origin::People, &v, may_write(&access))
+                .await
+                .unwrap(),
             None
         );
     }
@@ -1037,7 +1111,7 @@ mod tests {
         let v = valid(&pool, "Idea", &["pot"]).await;
         for _ in 0..=CAP {
             assert!(
-                create(&pool, me, &v, may_write(&contributor))
+                create(&pool, me, Origin::People, &v, may_write(&contributor))
                     .await
                     .unwrap()
                     .is_some()
@@ -1053,7 +1127,9 @@ mod tests {
             let (pool, v) = (pool.clone(), v.clone());
             tokio::spawn(async move {
                 let access = capped(me);
-                create(&pool, me, &v, may_write(&access)).await.unwrap()
+                create(&pool, me, Origin::People, &v, may_write(&access))
+                    .await
+                    .unwrap()
             })
         });
         let mut written = 0;
@@ -1276,7 +1352,10 @@ mod tests {
         let admin = member(&pool, "admin").await;
         let pot = write(&pool, me, "Pot idea").await;
         let v = valid(&pool, "Rig idea", &["rig"]).await;
-        let rig = create(&pool, me, &v, |_| true).await.unwrap().unwrap();
+        let rig = create(&pool, me, Origin::People, &v, |_| true)
+            .await
+            .unwrap()
+            .unwrap();
         set_status(&pool, rig, admin, &StatusChange::Roadmap)
             .await
             .unwrap();
@@ -1334,5 +1413,87 @@ mod tests {
         project::delete(&pool, pot.id).await.unwrap();
         let s = find(&pool, id).await.unwrap().unwrap();
         assert_eq!(s.project_names, ["Other"]);
+    }
+
+    /// Older rows carry no note of how they were posted. The migration tells
+    /// by the account's keys, so it runs here against rows as they were.
+    #[sqlx::test(migrations = false)]
+    async fn older_suggestions_are_sorted_by_their_authors_keys(pool: PgPool) {
+        const ADDED: i64 = 20_261_231_090_000;
+        let all = sqlx::migrate!();
+        let run = |keep: fn(i64) -> bool| {
+            let migrations = all.iter().filter(|m| keep(m.version)).cloned().collect();
+            sqlx::migrate::Migrator {
+                migrations: std::borrow::Cow::Owned(migrations),
+                ignore_missing: true,
+                ..sqlx::migrate::Migrator::DEFAULT
+            }
+        };
+        run(|v| v < ADDED).run(&pool).await.unwrap();
+
+        // `day` counts from the hub's start; the deleted one is a leftover.
+        let post = |author: Uuid, day: i32, deleted: bool| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>(
+                    "INSERT INTO suggestions (author_id, title, created_at, deleted_at)
+                     VALUES ($1, 'x', '2026-12-01'::timestamptz + make_interval(days => $2),
+                             CASE WHEN $3 THEN now() END) RETURNING id",
+                )
+                .bind(author)
+                .bind(day)
+                .bind(deleted)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let key = |member: Uuid, day: i32, scope: &'static str| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query(
+                    "INSERT INTO api_keys (member_id, name, scopes, created_at)
+                     VALUES ($1, 'k', ARRAY[$3], '2026-12-01'::timestamptz + make_interval(days => $2))",
+                )
+                .bind(member)
+                .bind(day)
+                .bind(scope)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+        let agent = member(&pool, "agent").await;
+        let tried = post(agent, 3, true).await;
+        key(agent, 10, "suggestion.create").await;
+        let by_agent = [post(agent, 11, false).await, post(agent, 20, false).await];
+
+        // Wrote on the hub, then made a key, and still writes on the hub.
+        let person = member(&pool, "person").await;
+        let mut by_people = vec![tried, post(person, 5, false).await];
+        key(person, 12, "suggestion.create").await;
+        by_people.push(post(person, 19, false).await);
+        // A key that cannot write, and no key at all.
+        let reader = member(&pool, "reader").await;
+        key(reader, 1, "suggestion.read").await;
+        by_people.push(post(reader, 2, false).await);
+        by_people.push(post(member(&pool, "keyless").await, 2, false).await);
+
+        run(|_| true).run(&pool).await.unwrap();
+        let via_api = |wanted: bool| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT id FROM suggestions WHERE via_api = $1 ORDER BY id",
+                )
+                .bind(wanted)
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        assert_eq!(via_api(true).await, by_agent);
+        by_people.sort_unstable();
+        assert_eq!(via_api(false).await, by_people);
     }
 }
