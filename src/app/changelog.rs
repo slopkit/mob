@@ -66,7 +66,7 @@ pub async fn changelog_page(
     let sources: Vec<(String, String)> = chosen
         .as_ref()
         .and_then(|p| Locations::of(p).map(|at| (p, at)))
-        .map(|(p, at)| {
+        .map_or_default(|(p, at)| {
             Kind::of(p.changelog_source())
                 .iter()
                 .map(|&kind| {
@@ -77,8 +77,7 @@ pub async fn changelog_page(
                     (what, at.page_url(kind))
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let description = match &chosen {
         Some(p) => format!("Release notes for {}, newest first.", p.name),
         None => "Each Project's own release notes, newest first.".to_owned(),

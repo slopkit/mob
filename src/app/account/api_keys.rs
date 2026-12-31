@@ -81,8 +81,7 @@ async fn make_key(cx: &Cx, member: Uuid, body: &[u8]) -> Result<KeyForm> {
     let field = |k: &str| {
         form.iter()
             .find(|(key, _)| key == k)
-            .map(|(_, v)| v.trim().to_owned())
-            .unwrap_or_default()
+            .map_or_default(|(_, v)| v.trim().to_owned())
     };
     let name = field("name");
     let chosen: BTreeSet<String> = form

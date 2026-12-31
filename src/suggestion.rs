@@ -426,8 +426,7 @@ impl Draft {
             pairs
                 .iter()
                 .find(|(k, _)| k == name)
-                .map(|(_, v)| v.clone())
-                .unwrap_or_default()
+                .map_or_default(|(_, v)| v.clone())
         };
         Self {
             title: get("title"),
@@ -684,8 +683,7 @@ impl StatusForm {
             pairs
                 .iter()
                 .find(|(k, _)| k == name)
-                .map(|(_, v)| v.trim().to_owned())
-                .unwrap_or_default()
+                .map_or_default(|(_, v)| v.trim().to_owned())
         };
         Self {
             status: get("status"),
@@ -701,7 +699,7 @@ impl StatusForm {
             status: s.status.clone(),
             version: s.shipped_version.clone().unwrap_or_default(),
             reason: s.rejected_reason.clone().unwrap_or_default(),
-            original: s.duplicate_of.map(|id| id.to_string()).unwrap_or_default(),
+            original: s.duplicate_of.map_or_default(|id| id.to_string()),
         }
     }
 }

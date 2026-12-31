@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # CI steps for the NixOS shell runners (discworld, agentix). Each step runs in
-# a pinned Nix shell: Rust 1.99.1 with the x86_64 musl target, a host cc for
+# a pinned Nix shell: Rust 1.101.0 with the x86_64 musl target, a host cc for
 # build scripts, the musl cross linker, Postgres 17, Garage (the S3 server
 # Push runs, for the upload store's integration test) and Node 26. The flake revs are the
 # ones slopkit/rig and slopkit/roast pin, so the runners already hold these
@@ -28,6 +28,10 @@ export CARGO_HOME="$cache/home"
 export CARGO_TARGET_DIR="${CI_PROJECT_DIR:+$CI_PROJECT_DIR/target-ci}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/target-$step}"
 export CARGO_TERM_COLOR=always
+# `topcoat asset bundle` calls Cargo without mbx, and Cargo builds some crates
+# again. On a file system without reflinks, such as the rented runner's, mbx
+# would put read-only hard links there, which that build cannot replace.
+export MBX_RESTORE_HARDLINK=0
 export TOPCOAT_CLI_VERSION=0.12.1
 # rustup is not involved: the toolchain comes from the Nix shell.
 export RUSTUP_TOOLCHAIN=
@@ -53,9 +57,9 @@ if [ -z "${COMMUNITY_CI_IN_SHELL:-}" ]; then
   fi
   exec nix --extra-experimental-features 'nix-command flakes' shell --impure --expr '
   let
-    overlay = import (builtins.getFlake "github:oxalica/rust-overlay/67f1944c7c99d8dbb57fa3d83043bc0a92cbcc56");
+    overlay = import (builtins.getFlake "github:oxalica/rust-overlay/a1f0647af3cee99ebb5588c72b326ec46437bd9f");
     pkgs = import (builtins.getFlake "github:NixOS/nixpkgs/d2f67949798825fe853f7c5d0492b8bf016d3f88") { overlays = [ overlay ]; };
-    rust = pkgs.rust-bin.stable."1.99.1".default.override {
+    rust = pkgs.rust-bin.stable."1.101.0".default.override {
       targets = [ "x86_64-unknown-linux-musl" ];
     };
   in [

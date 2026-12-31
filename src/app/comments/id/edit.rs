@@ -58,8 +58,7 @@ pub async fn edit_comment(cx: &Cx, body: Body) -> Result<impl View> {
             .pairs
             .into_iter()
             .find(|(k, _)| k == "body")
-            .map(|(_, v)| v)
-            .unwrap_or_default();
+            .map_or_default(|(_, v)| v);
         let refused = insert_posted(cx, me.id, posted.files, &mut text).await?;
         match comment::check_body(&text) {
             Ok(_) if refused.is_some() => error = refused,
