@@ -28,6 +28,10 @@ export CARGO_HOME="$cache/home"
 export CARGO_TARGET_DIR="${CI_PROJECT_DIR:+$CI_PROJECT_DIR/target-ci}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$cache/target-$step}"
 export CARGO_TERM_COLOR=always
+# `topcoat asset bundle` calls Cargo without mbx, and Cargo builds some crates
+# again. On a file system without reflinks, such as the rented runner's, mbx
+# would put read-only hard links there, which that build cannot replace.
+export MBX_RESTORE_HARDLINK=0
 export TOPCOAT_CLI_VERSION=0.12.1
 # rustup is not involved: the toolchain comes from the Nix shell.
 export RUSTUP_TOOLCHAIN=
