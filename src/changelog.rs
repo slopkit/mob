@@ -4,8 +4,11 @@
 //! Pages only ever read the cache in Postgres. A background task refreshes
 //! every Project every [`REFRESH_EVERY`], and an Admin can ask for a refresh
 //! on `/admin/projects`. Fetches are conditional (`ETag`, `Last-Modified`). When a
-//! source fails, the last good copy stays and the error is kept for Admins.
+//! source fails, the last good copy stays, the error is kept for Admins and
+//! logged, and once the copy is older than [`STALE_AFTER`] the pages and
+//! `/health/changelogs` say so ([`stale`]).
 
+mod dns;
 pub mod parse;
 pub mod render;
 
@@ -24,6 +27,10 @@ use crate::project::{self, ChangelogSource, Project};
 
 /// How often the background task refreshes every Changelog.
 pub const REFRESH_EVERY: Duration = Duration::from_mins(15);
+
+/// How old a source's last good read may be before its Project's Changelog
+/// counts as stale: eight refreshes, so one outage of GitLab is not news.
+pub const STALE_AFTER: Duration = Duration::from_hours(2);
 
 /// How long the summary in feeds may run, in characters.
 const SUMMARY_CHARS: usize = 220;
@@ -124,6 +131,8 @@ impl Locations {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
     NotModified,
+    /// 404: there is no such file or repository, or it is private.
+    Missing,
     Body {
         body: String,
         etag: Option<String>,
@@ -135,7 +144,7 @@ pub enum Fetched {
 #[async_trait]
 pub trait Fetch: Send + Sync {
     /// `GET url`, conditional on `etag` and `last_modified` when given. Any
-    /// answer other than 200 or 304 is an error.
+    /// answer other than 200, 304 or 404 is an error.
     async fn get(
         &self,
         url: &str,
@@ -153,7 +162,8 @@ impl Http {
         Ok(Self(
             reqwest::Client::builder()
                 .user_agent("slopkit-community-hub (changelogs)")
-                .timeout(Duration::from_secs(20))
+                .timeout(Duration::from_secs(30))
+                .dns_resolver(Arc::new(dns::Ipv4First))
                 .build()?,
         ))
     }
@@ -180,6 +190,7 @@ impl Fetch for Http {
         let response = request.send().await.context("request failed")?;
         match response.status() {
             StatusCode::NOT_MODIFIED => Ok(Fetched::NotModified),
+            StatusCode::NOT_FOUND => Ok(Fetched::Missing),
             StatusCode::OK => {
                 let header = |name| {
                     response
@@ -234,11 +245,16 @@ impl Changelogs {
                 });
             }
             while let Some(done) = tasks.join_next().await {
-                if let Ok((slug, Err(error))) = done {
-                    tracing::warn!(%slug, error = format!("{error:#}"), "changelog refresh failed");
+                match done {
+                    Ok((_, Ok(()))) => {}
+                    Ok((slug, Err(error))) => {
+                        tracing::warn!(%slug, error = format!("{error:#}"), "changelog refresh failed");
+                    }
+                    Err(error) => tracing::error!(%error, "a changelog refresh panicked"),
                 }
             }
         }
+        log_failures(pool).await?;
         Ok(())
     }
 
@@ -282,6 +298,54 @@ impl SourceRow {
     pub fn kind(&self) -> Option<Kind> {
         Kind::parse(&self.kind)
     }
+}
+
+/// Says in the log which sources the last refresh could not read, in one line
+/// however many there are.
+async fn log_failures(pool: &PgPool) -> sqlx::Result<()> {
+    let failed: Vec<(String, String)> = sqlx::query_as(
+        "SELECT p.slug, s.error FROM changelog_sources s JOIN projects p ON p.id = s.project_id
+         WHERE s.error IS NOT NULL ORDER BY p.position, s.kind",
+    )
+    .fetch_all(pool)
+    .await?;
+    let Some((_, error)) = failed.first() else {
+        return Ok(());
+    };
+    let projects: Vec<&str> = failed.iter().map(|(slug, _)| slug.as_str()).collect();
+    tracing::warn!(
+        sources = failed.len(),
+        projects = projects.join(" "),
+        first_error = error,
+        "changelog sources could not be read; their last good copies stay"
+    );
+    Ok(())
+}
+
+/// A Project whose Changelog may miss releases, because a source of it has
+/// not been read for [`STALE_AFTER`], or never.
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct Stale {
+    pub slug: String,
+    pub name: String,
+    /// The last good read; `None` when there was none.
+    pub since: Option<DateTime<Utc>>,
+}
+
+/// The stale Projects, in display order. The age is worked out here and not
+/// when a fetch fails, so a refresh that stopped running shows too.
+pub async fn stale(pool: &PgPool) -> sqlx::Result<Vec<Stale>> {
+    sqlx::query_as(
+        "SELECT p.slug, p.name,
+                CASE WHEN bool_and(s.fetched_at IS NOT NULL) THEN min(s.fetched_at) END AS since
+         FROM changelog_sources s JOIN projects p ON p.id = s.project_id
+         WHERE s.fetched_at IS NULL OR s.fetched_at < now() - make_interval(secs => $1)
+         GROUP BY p.id
+         ORDER BY p.position, lower(p.name)",
+    )
+    .bind(STALE_AFTER.as_secs_f64())
+    .fetch_all(pool)
+    .await
 }
 
 /// Fetches each of the Project's sources and rebuilds its releases from the
@@ -329,7 +393,8 @@ pub async fn refresh_project(
 
 /// Brings one source's cache up to date and parses the cached copy. A failed
 /// fetch, or a new copy that doesn't parse, keeps the previous copy and
-/// records the error.
+/// records the error. An answer without release notes, when there never were
+/// any, counts as read: a Project that has published none yet is not stale.
 async fn refresh_source(
     pool: &PgPool,
     fetch: &dyn Fetch,
@@ -352,6 +417,7 @@ async fn refresh_source(
             (r.etag.as_deref(), r.last_modified.as_deref())
         });
 
+    let had_none = row.as_ref().is_none_or(|r| r.body.is_none());
     let outcome = fetch.get(url, etag, last_modified).await;
     let (body, etag, last_modified, error, fetched) = match outcome {
         Ok(Fetched::NotModified) => (
@@ -372,9 +438,16 @@ async fn refresh_source(
                 etag.map(str::to_owned),
                 last_modified.map(str::to_owned),
                 Some(format!("{error:#}")),
-                false,
+                had_none,
             ),
         },
+        Ok(Fetched::Missing) => (
+            row.as_ref().and_then(|r| r.body.clone()),
+            etag.map(str::to_owned),
+            last_modified.map(str::to_owned),
+            Some("HTTP 404 Not Found".to_owned()),
+            had_none,
+        ),
         Err(error) => (
             row.as_ref().and_then(|r| r.body.clone()),
             etag.map(str::to_owned),
@@ -658,7 +731,7 @@ pub mod tests {
                 .unwrap()
                 .push((url.to_owned(), etag.map(str::to_owned)));
             match self.bodies.lock().unwrap().get(url) {
-                None => anyhow::bail!("HTTP 404 Not Found"),
+                None => Ok(Fetched::Missing),
                 Some(Err(error)) => anyhow::bail!("{error}"),
                 Some(Ok(body)) => {
                     let tag = Self::etag(body);
@@ -837,6 +910,124 @@ pub mod tests {
         gitlab.serve(POT_FILE, &fixture("pot.CHANGELOG.md"));
         changelogs.refresh(&pool, &pot).await.unwrap();
         assert_eq!(source(&pool, &pot, Kind::File).await.error, None);
+    }
+
+    /// Makes every source's last good read `hours` older.
+    pub async fn age(pool: &PgPool, hours: i32) {
+        sqlx::query(
+            "UPDATE changelog_sources SET fetched_at = fetched_at - make_interval(hours => $1)",
+        )
+        .bind(hours)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test]
+    async fn a_source_goes_stale_and_recovers(pool: PgPool) {
+        let gitlab = gitlab_with_fixtures();
+        let changelogs = Changelogs::new(Arc::new(gitlab.clone()));
+        let pot = pot(&pool).await;
+        changelogs.refresh(&pool, &pot).await.unwrap();
+        assert_eq!(stale(&pool).await.unwrap(), []);
+
+        // One failure is not news yet; the copy is still fresh.
+        gitlab.fail(POT_FILE, "HTTP 503 Service Unavailable");
+        changelogs.refresh(&pool, &pot).await.unwrap();
+        assert_eq!(stale(&pool).await.unwrap(), []);
+
+        age(&pool, 3).await;
+        changelogs.refresh(&pool, &pot).await.unwrap();
+        let found = stale(&pool).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].slug.as_str(), found[0].name.as_str()),
+            ("pot", "Pot")
+        );
+        assert!(
+            found[0]
+                .since
+                .is_some_and(|at| at < Utc::now() - STALE_AFTER)
+        );
+
+        gitlab.serve(POT_FILE, &fixture("pot.CHANGELOG.md"));
+        changelogs.refresh(&pool, &pot).await.unwrap();
+        assert_eq!(stale(&pool).await.unwrap(), []);
+    }
+
+    #[sqlx::test]
+    async fn a_refresh_that_stopped_running_shows_as_stale(pool: PgPool) {
+        let changelogs = Changelogs::new(Arc::new(gitlab_with_fixtures()));
+        changelogs.refresh(&pool, &pot(&pool).await).await.unwrap();
+        age(&pool, 3).await;
+        let found = stale(&pool).await.unwrap();
+        assert_eq!(found.len(), 1, "no error was ever recorded");
+    }
+
+    #[sqlx::test]
+    async fn a_source_never_read_is_stale_at_once(pool: PgPool) {
+        let gitlab = FakeGitLab::default();
+        gitlab.fail(POT_FILE, "dns error");
+        let changelogs = Changelogs::new(Arc::new(gitlab));
+        changelogs.refresh(&pool, &pot(&pool).await).await.unwrap();
+        let found = stale(&pool).await.unwrap();
+        assert_eq!((found.len(), found[0].since), (1, None));
+    }
+
+    #[sqlx::test]
+    async fn a_project_without_release_notes_yet_is_not_stale(pool: PgPool) {
+        let gitlab = FakeGitLab::default();
+        let changelogs = Changelogs::new(Arc::new(gitlab.clone()));
+        let pot = pot(&pool).await;
+        for (body, error) in [
+            (None, "HTTP 404 Not Found"),
+            (
+                Some("# Changelog\n\n## [Unreleased]\n"),
+                "no release headings",
+            ),
+        ] {
+            if let Some(body) = body {
+                gitlab.serve(POT_FILE, body);
+            }
+            changelogs.refresh(&pool, &pot).await.unwrap();
+            assert_eq!(stale(&pool).await.unwrap(), []);
+            // Admins still see why there is nothing.
+            let row = &sources(&pool).await.unwrap()[0];
+            assert!(row.error.as_deref().unwrap().starts_with(error), "{row:?}");
+        }
+
+        // One that had some and lost them is.
+        gitlab.serve(POT_FILE, &fixture("pot.CHANGELOG.md"));
+        changelogs.refresh(&pool, &pot).await.unwrap();
+        gitlab.bodies.lock().unwrap().clear();
+        age(&pool, 3).await;
+        changelogs.refresh(&pool, &pot).await.unwrap();
+        assert_eq!(stale(&pool).await.unwrap().len(), 1);
+        assert_ne!(for_project(&pool, pot.id, 1).await.unwrap(), []);
+    }
+
+    /// The outage of December 2026 came from the system's resolver, so the
+    /// client must use ours.
+    #[tokio::test]
+    async fn the_client_resolves_names_through_ours() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 4096]).await;
+            socket
+                .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let before = dns::LOOKUPS.load(std::sync::atomic::Ordering::Relaxed);
+        let http = Http::new().unwrap();
+        let answer = http
+            .get(&format!("http://localhost:{port}/"), None, None)
+            .await;
+        assert_eq!(answer.unwrap(), Fetched::Missing);
+        assert!(dns::LOOKUPS.load(std::sync::atomic::Ordering::Relaxed) > before);
     }
 
     #[sqlx::test]

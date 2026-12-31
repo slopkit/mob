@@ -18,10 +18,10 @@ use crate::{
         vk_empty::vk_empty, vk_icon::vk_icon, vk_link::vk_link, vk_page_header::vk_page_header,
     },
     db::db,
-    markdown,
+    markdown, suggestion,
     ui::{
         comment::comment_url,
-        suggestion::{home_url, suggestion_url},
+        suggestion::{list_of, suggestion_url},
     },
 };
 
@@ -34,12 +34,15 @@ pub async fn comment_revisions(cx: &Cx) -> Result<impl View> {
         Err(_) => None,
     }
     .ok_or_else(not_found)?;
+    let about = suggestion::find(pool, c.suggestion_id)
+        .await?
+        .ok_or_else(not_found)?;
     let revisions = comment::revisions(pool, c.id).await?;
     let deleted_by = comment::deleted_by(pool, c.id).await?;
     let fmt = |at: chrono::DateTime<chrono::Utc>| at.format("%-d %b %Y, %H:%M UTC").to_string();
     Ok(view! {
         <nav class="crumbs" aria-label="Breadcrumb">
-            vk_link(attrs: attributes! { href=(home_url(cx)) }, "Suggestions")
+            vk_link(attrs: attributes! { href=(list_of(cx, about.origin())) }, "Suggestions")
             <span aria-hidden="true">"/"</span>
             vk_link(attrs: attributes! { href=(suggestion_url(c.suggestion_id)) }, (format!("#{}", c.suggestion_id)))
             <span aria-hidden="true">"/"</span>

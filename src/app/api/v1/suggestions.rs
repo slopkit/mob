@@ -21,7 +21,7 @@ use crate::{
         new::{WRITE_SUGGESTION, written},
     },
     db::db,
-    suggestion::{self, Draft, Filter, Sort, Status, Suggestion},
+    suggestion::{self, Draft, Filter, Origin, Sort, Status, Suggestion},
     ui::suggestion::suggestion_url,
 };
 
@@ -33,6 +33,8 @@ pub struct ApiListQuery {
     /// Words of the title: the five best matches (what the write form
     /// suggests as similar). Other filters are ignored with it.
     pub q: Option<String>,
+    /// `people` or `agents`; both when left out.
+    pub from: Option<String>,
     /// `open`, `roadmap`, `shipped`, `duplicate` or `rejected`.
     pub status: Option<String>,
     /// A Project's slug.
@@ -62,6 +64,7 @@ pub fn suggestion_json(cx: &Cx, s: &Suggestion) -> Value {
         "duplicate_of": s.duplicate_of,
         "projects": s.project_slugs,
         "author": s.author_name,
+        "from": s.origin().as_str(),
         "votes": s.votes,
         "comments": s.comments,
         "created_at": s.created_at,
@@ -74,11 +77,20 @@ async fn list(cx: &Cx) -> Result<Answer> {
     try_answer!(allow(cx, READ_SUGGESTIONS, &Facts::default()).await?);
     let query = query_params::<ApiListQuery>(cx).map_err(|_| topcoat::Error::msg("bad query"))?;
     let pool = db(cx);
+    let origin = match query.from.as_deref() {
+        None | Some("") => None,
+        Some(value) => match Origin::parse(value) {
+            Some(origin) => Some(origin),
+            None => {
+                return Ok(error(StatusCode::BAD_REQUEST, "from is people or agents"));
+            }
+        },
+    };
     if let Some(q) = query.q.as_deref().filter(|q| !q.trim().is_empty()) {
-        let hints: Vec<Value> = suggestion::similar(pool, q, None)
+        let hints: Vec<Value> = suggestion::similar(pool, q, None, origin)
             .await?
             .into_iter()
-            .map(|h| json!({ "id": h.id, "title": h.title, "status": h.status, "votes": h.votes }))
+            .map(|h| json!({ "id": h.id, "title": h.title, "from": h.origin().as_str(), "status": h.status, "votes": h.votes }))
             .collect();
         return Ok(ok(json!({ "suggestions": hints })));
     }
@@ -100,6 +112,7 @@ async fn list(cx: &Cx) -> Result<Answer> {
         Some(_) => return Ok(error(StatusCode::BAD_REQUEST, "sort is top or new")),
     };
     let filter = Filter {
+        origin,
         status,
         project: query.project.clone().filter(|p| !p.is_empty()),
         sort,
@@ -164,7 +177,9 @@ async fn create(cx: &Cx, bytes: Bytes) -> Result<Answer> {
     };
     let access = access(cx).await?;
     let decide = |n| access.allows(WRITE_SUGGESTION, &written(n));
-    let Some(id) = suggestion::create(pool, me.id, &valid, decide).await? else {
+    // `member` took a key: nothing else signs in under /api, so what is
+    // written here is an agent's.
+    let Some(id) = suggestion::create(pool, me.id, Origin::Agents, &valid, decide).await? else {
         return Ok(limit_reached());
     };
     let created = SuggestionCreated {

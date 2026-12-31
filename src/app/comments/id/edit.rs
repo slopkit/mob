@@ -7,7 +7,7 @@ use topcoat::{
     metadata::Metadata,
     router::{
         Body,
-        error::{forbidden, see_other},
+        error::{forbidden, not_found, see_other},
         page,
         request::method,
     },
@@ -31,9 +31,10 @@ use crate::{
     },
     db::db,
     member::current_member,
+    suggestion,
     ui::{
         comment::comment_url,
-        suggestion::{home_url, suggestion_url},
+        suggestion::{list_of, suggestion_url},
     },
     upload,
 };
@@ -69,11 +70,14 @@ pub async fn edit_comment(cx: &Cx, body: Body) -> Result<impl View> {
             Err(e) => error = Some(e),
         }
     }
+    let about = suggestion::find(db(cx), c.suggestion_id)
+        .await?
+        .ok_or_else(not_found)?;
     let someone_elses = c.author_id != me.id;
     let uploads = may_upload(cx).await?;
     Ok(view! {
         <nav class="crumbs" aria-label="Breadcrumb">
-            vk_link(attrs: attributes! { href=(home_url(cx)) }, "Suggestions")
+            vk_link(attrs: attributes! { href=(list_of(cx, about.origin())) }, "Suggestions")
             <span aria-hidden="true">"/"</span>
             vk_link(attrs: attributes! { href=(suggestion_url(c.suggestion_id)) }, (format!("#{}", c.suggestion_id)))
             <span aria-hidden="true">"/"</span>

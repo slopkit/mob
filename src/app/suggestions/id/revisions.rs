@@ -18,7 +18,7 @@ use crate::{
     db::db,
     markdown,
     suggestion::{self, Status},
-    ui::suggestion::{ago, home_url, status_badge, suggestion_url},
+    ui::suggestion::{ago, list_of, status_badge, suggestion_url},
 };
 
 #[page(with(Metadata::new().title("Revisions · Mob")))]
@@ -31,7 +31,7 @@ pub async fn revisions_page(cx: &Cx) -> Result<impl View> {
     let back = suggestion_url(s.id);
     Ok(view! {
         <nav class="crumbs" aria-label="Breadcrumb">
-            vk_link(attrs: attributes! { href=(home_url(cx)) }, "Suggestions")
+            vk_link(attrs: attributes! { href=(list_of(cx, s.origin())) }, "Suggestions")
             <span aria-hidden="true">"/"</span>
             vk_link(attrs: attributes! { href=(back.as_str()) }, (format!("#{}", s.id)))
             <span aria-hidden="true">"/"</span>

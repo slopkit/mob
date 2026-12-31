@@ -59,7 +59,7 @@ use crate::{
     matrix::Rooms,
     member::current_member,
     ui::{
-        changelog::changes_feed,
+        changelog::{changes_feed, stale_text},
         chat::chat_feed,
         error::{Problem, error_page},
         frame::frame,
@@ -172,6 +172,11 @@ pub async fn home(cx: &Cx) -> Result<impl View> {
     } else {
         None
     };
+    // An empty feed keeps its own line.
+    let stale = match &changes {
+        Some(changes) if !changes.is_empty() => crate::changelog::stale(db(cx)).await?,
+        _ => Vec::new(),
+    };
     let write_url = may_write.then(|| href!(suggestions::new::new_suggestion).resolve(cx).clone());
     let side = chat_feed.is_some() || changes.is_some();
     Ok(view! {
@@ -207,6 +212,9 @@ pub async fn home(cx: &Cx) -> Result<impl View> {
                             <p class="muted feed-empty">"Releases show up here once a Project publishes its changelog."</p>
                         } else {
                             changes_feed(entries: changes, show_project: true)
+                            if !stale.is_empty() {
+                                <p class="muted feed-empty">(stale_text(&stale))</p>
+                            }
                         }
                     </section>
                 }

@@ -43,6 +43,7 @@ pub async fn roadmap(cx: &Cx) -> Result<impl View> {
         .filter(|p| !p.is_empty());
     let column = |status, sort, limit| {
         let filter = Filter {
+            origin: None,
             status: Some(status),
             project: project.clone(),
             sort,

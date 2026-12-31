@@ -19,7 +19,7 @@ use crate::{
         vk_vote::{VkVoteSize, vk_vote},
     },
     member::current_member,
-    suggestion::{Status, Suggestion, Via},
+    suggestion::{Origin, Status, Suggestion, Via},
     ui::{
         auth::with_next,
         header::initials,
@@ -298,9 +298,32 @@ pub async fn roadmap_tile(cx: &Cx, suggestion: Suggestion) -> Result<impl View> 
     })
 }
 
+/// Who wrote it and when, on the Suggestion's page. An agent's says so: a
+/// reader may come straight here, without the tab that told them.
+#[component]
+pub async fn written_by(cx: &Cx, suggestion: Suggestion) -> Result<impl View> {
+    let agent = match suggestion.origin() {
+        Origin::Agents => ", an agent",
+        Origin::People => "",
+    };
+    Ok(view! {
+        <span class="byline">author(suggestion: suggestion.clone(), avatar: true) (format!("{agent}, {}", day(suggestion.created_at)))</span>
+    })
+}
+
 /// The link to a list sorted or filtered differently, keeping the rest.
-pub fn list_url(base: &str, status: Option<Status>, project: Option<&str>, sort: &str) -> String {
+/// People's Suggestions are the default, so only agents' are named.
+pub fn list_url(
+    base: &str,
+    origin: Origin,
+    status: Option<Status>,
+    project: Option<&str>,
+    sort: &str,
+) -> String {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
+    if origin == Origin::Agents {
+        query.append_pair("from", origin.as_str());
+    }
     if sort != "top" {
         query.append_pair("sort", sort);
     }
@@ -323,6 +346,11 @@ pub fn home_url(cx: &Cx) -> String {
     href!(crate::app::home).resolve(cx)
 }
 
+/// The front page's tab that lists a Suggestion of this origin.
+pub fn list_of(cx: &Cx, origin: Origin) -> String {
+    list_url(&home_url(cx), origin, None, None, "top")
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Duration;
@@ -341,10 +369,20 @@ mod tests {
 
     #[test]
     fn list_urls_keep_the_other_choices() {
-        assert_eq!(list_url("/", None, None, "top"), "/");
+        assert_eq!(list_url("/", Origin::People, None, None, "top"), "/");
         assert_eq!(
-            list_url("/", Some(Status::Roadmap), Some("pot"), "new"),
-            "/?sort=new&status=roadmap&project=pot"
+            list_url("/", Origin::Agents, None, None, "top"),
+            "/?from=agents"
+        );
+        assert_eq!(
+            list_url(
+                "/",
+                Origin::Agents,
+                Some(Status::Roadmap),
+                Some("pot"),
+                "new"
+            ),
+            "/?from=agents&sort=new&status=roadmap&project=pot"
         );
     }
 }
