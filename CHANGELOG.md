@@ -31,6 +31,7 @@ its section here before it is pushed (CI checks).
 - Mob's Project links to its own site, mob.slopkit.dev.
 - HTTPS goes through rustls on ring instead of aws-lc. Certificates are still checked against the system's CA bundle, as before.
 - Pages load 97 files instead of 220 on a first visit: only the components Mob uses, not the whole library.
+- The download is 11.1 MB instead of 12.5 MB, and the server unpacks to 20 MB instead of 34 MB.
 
 ### Fixed
 
