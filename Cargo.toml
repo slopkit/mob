@@ -61,6 +61,16 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 
+# The release binary (scripts/ci.sh dist: the pod and the cram download). One
+# optimization pass over the whole program instead of cargo's defaults (no LTO,
+# 16 units), and no symbol table: 20.0 MB instead of 34.3 MB, and a page takes
+# 2 to 5 % fewer instructions. No `panic = "abort"`: topcoat-router answers a
+# panicking handler with 500 by catching the panic.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
 # Full debug info is most of target/. Panics keep file and line for our own code.
 [profile.dev]
 debug = "line-tables-only"

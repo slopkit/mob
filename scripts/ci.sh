@@ -139,6 +139,10 @@ case "$step" in
     export CC_x86_64_unknown_linux_musl=x86_64-unknown-linux-musl-cc
     export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=x86_64-unknown-linux-musl-cc
     export CARGO_BUILD_TARGET="$target"
+    # A static-pie binary relocates itself at start. As RELA that is 24 bytes
+    # for each of its 55,340 pointers (1,328,160 B); RELR packs them into
+    # 13,464 B. musl applies RELR since 1.2.4.
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-arg=-Wl,-z,pack-relative-relocs"
     mbx build --release --locked
     topcoat asset bundle --release
     rm -rf dist && mkdir -p dist
