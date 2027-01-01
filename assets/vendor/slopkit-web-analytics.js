@@ -1,5 +1,5 @@
-// @slopkit/web-analytics 0.2.0, the IIFE build (dist/sdk.js) of
-// slopkit/analytics packages/web-analytics at cd083eb.
+// @slopkit/web-analytics 0.2.1, the IIFE build (dist/sdk.js) of
+// slopkit/analytics packages/web-analytics at 61823c8.
 // Vendored so the hub serves it from its own assets. Rebuild with
 // `bun run build` in that package and copy dist/sdk.js here.
 (() => {
@@ -55,11 +55,8 @@
   var EVENT_BATCH_MAX_BYTES = 4194304;
   var METRIC_BATCH_MAX_BYTES = 32768;
   // packages/analytics/src/index.ts
-  function trimHost(host) {
-    return host.replace(/\/+$/, "");
-  }
   function createAnalytics(opts) {
-    const host = trimHost(opts.host);
+    const host = opts.host.replace(/\/+$/, "");
     const fetchImpl = opts.fetchImpl ?? fetch;
     const flushIntervalMs = opts.flushIntervalMs ?? 1000;
     const keepalive = typeof document !== "undefined";
@@ -109,7 +106,7 @@
       });
     }
     function retriable(status) {
-      return status >= 500;
+      return status === 429 || status >= 500;
     }
     async function postChunk(path, body, items, failed) {
       try {
@@ -254,7 +251,7 @@
   // packages/web-analytics/package.json
   var package_default = {
     name: "@slopkit/web-analytics",
-    version: "0.2.0",
+    version: "0.2.1",
     description: "Browser analytics that wraps @slopkit/analytics",
     type: "module",
     license: "EUPL-1.2",
@@ -415,11 +412,13 @@
   }
   function createIdentity(opts = {}) {
     const useCookies = opts.cookies === true;
-    const store = useCookies ? cookieStore : memoryStore();
+    let store = useCookies ? cookieStore : memoryStore();
     const storedAnonymousId = store.read(ANONYMOUS_COOKIE);
     const anonymousId = storedAnonymousId ?? uuid();
     const anonymousWrite = storedAnonymousId ? { ok: true } : store.write(ANONYMOUS_COOKIE, anonymousId, { maxAge: YEAR });
     const ephemeral = !useCookies || !anonymousWrite.ok;
+    if (!anonymousWrite.ok)
+      store = memoryStore();
     const signals = browserSignals();
     const now = Date.now();
     const storedSession = Number(store.read(SESSION_COOKIE));
@@ -434,7 +433,6 @@
       get sessionStarted() {
         return sessionStarted;
       },
-      ephemeral,
       touchSession() {
         const now = Date.now();
         const rawStoredSession = store.read(SESSION_COOKIE);
@@ -461,9 +459,11 @@
         };
       },
       metricAttributes() {
+        const url = typeof location === "undefined" ? undefined : new URL(location.href);
         return {
           anonymousId,
-          path: typeof location === "undefined" ? undefined : new URL(location.href).pathname,
+          host: url?.host,
+          path: url?.pathname,
           ...userId ? { userId } : {},
           ...ephemeral ? { anonymousIdScope: "page" } : {},
           ...useCookies ? {} : { cookieless: true }
@@ -544,8 +544,6 @@
     };
     const originalPushState = history.pushState;
     const originalReplaceState = history.replaceState;
-    const onPopState = () => firePage();
-    const onHashChange = () => firePage();
     history.pushState = function(...args) {
       const result = Reflect.apply(originalPushState, history, args);
       firePage();
@@ -556,8 +554,8 @@
       firePage();
       return result;
     };
-    window.addEventListener("popstate", onPopState);
-    window.addEventListener("hashchange", onHashChange);
+    window.addEventListener("popstate", firePage);
+    window.addEventListener("hashchange", firePage);
     queueMicrotask(firePage);
     return {
       settle: () => settle(),
@@ -566,8 +564,8 @@
         active = false;
         history.pushState = originalPushState;
         history.replaceState = originalReplaceState;
-        window.removeEventListener("popstate", onPopState);
-        window.removeEventListener("hashchange", onHashChange);
+        window.removeEventListener("popstate", firePage);
+        window.removeEventListener("hashchange", firePage);
       }
     };
   }
@@ -580,22 +578,32 @@
     "paint",
     "navigation"
   ];
+  function wasHidden() {
+    if (document.visibilityState === "hidden")
+      return true;
+    try {
+      return performance.getEntriesByType("visibility-state").some((entry) => entry.name === "hidden");
+    } catch {
+      return false;
+    }
+  }
   function bindVitals(client) {
-    if (typeof PerformanceObserver === "undefined")
-      return () => {};
+    if (typeof PerformanceObserver === "undefined" || typeof document === "undefined" || typeof location === "undefined") {
+      return { settle() {}, unbind() {} };
+    }
     const seen = new Set;
     let active = true;
-    const observer = new PerformanceObserver((list) => {
-      if (!active)
-        return;
-      for (const entry of list.getEntries()) {
+    let lcp;
+    let lcpDone = wasHidden();
+    const loaded = { host: location.host, path: location.pathname };
+    const handle = (entries) => {
+      for (const entry of entries) {
         try {
           let name;
           let value;
           let unit = "ms";
           if (entry.entryType === "largest-contentful-paint") {
-            name = "web.vital.lcp";
-            value = entry.startTime;
+            lcp = entry.startTime;
           } else if (entry.entryType === "event") {
             name = "web.vital.inp";
             value = entry.duration;
@@ -616,17 +624,34 @@
           }
         } catch {}
       }
+    };
+    const observer = new PerformanceObserver((list) => {
+      if (active)
+        handle(list.getEntries());
     });
     for (const type of vitalTypes) {
       try {
         observer.observe({ type, buffered: true });
       } catch {}
     }
-    return () => {
-      active = false;
-      try {
-        observer.disconnect();
-      } catch {}
+    return {
+      settle() {
+        if (!active || lcpDone)
+          return;
+        lcpDone = true;
+        try {
+          handle(observer.takeRecords());
+          if (lcp === undefined)
+            return;
+          client.metrics.record("web.vital.lcp", lcp, { unit: "ms", attributes: loaded });
+        } catch {}
+      },
+      unbind() {
+        active = false;
+        try {
+          observer.disconnect();
+        } catch {}
+      }
     };
   }
 
@@ -718,13 +743,12 @@
           visibleAt = Date.now();
       } catch {}
     };
-    const onPageHide = () => record();
     document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pagehide", record);
     return () => {
       active = false;
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pagehide", record);
     };
   }
 
@@ -920,7 +944,7 @@
     if (href && typeof location !== "undefined") {
       outbound = new URL(href, location.href).host !== location.host;
     }
-    const now = meta.now ?? Date.now();
+    const now = Date.now();
     return {
       tag: target.tagName.toLowerCase(),
       id: target.id || null,
@@ -972,6 +996,9 @@
   }
 
   // packages/web-analytics/src/index.ts
+  var FIRST_FLUSH_MS = 1000;
+  var FLUSH_INTERVAL_MS = 5000;
+  var KEEPALIVE_MAX_BYTES = 60000;
   var off = () => {};
   function bindHide(onHide) {
     if (typeof document === "undefined" || typeof window === "undefined")
@@ -995,13 +1022,21 @@
     const host = resolveHost(opts.host);
     const identity = createIdentity({ cookies: opts.cookies });
     identity.touchSession();
+    const fetchImpl = opts.fetchImpl ?? fetch;
     let page = { settle: off, unbind: off };
-    const unbindHide = bindHide(() => page.settle());
+    let vitals = { settle: off, unbind: off };
+    const unbindHide = bindHide(() => {
+      page.settle();
+      vitals.settle();
+    });
     current = decorate(createAnalytics({
       host,
       writeKey: opts.writeKey,
-      flushIntervalMs: opts.flushIntervalMs,
-      fetchImpl: opts.fetchImpl
+      flushIntervalMs: opts.flushIntervalMs ?? 0,
+      fetchImpl: (input, request) => fetchImpl(input, {
+        ...request,
+        keepalive: request?.keepalive && new TextEncoder().encode(String(request.body)).length <= KEEPALIVE_MAX_BYTES
+      })
     }), identity);
     const on = (name) => opts.instruments?.[name] !== false;
     const client = current;
@@ -1014,7 +1049,8 @@
         resetEngagement();
       });
     }
-    const unbindVitals = on("vitals") ? bindVitals(client) : off;
+    if (on("vitals"))
+      vitals = bindVitals(client);
     const unbindNavigation = on("navigation") ? bindNavigation(client) : off;
     const unbindScroll = on("scroll") ? bindScroll(client, (reset) => {
       resetScroll = reset;
@@ -1026,6 +1062,16 @@
     const unbindErrors = on("errors") ? bindErrors(client) : off;
     const unbindClicks = on("clicks") ? bindClicks(client, identity) : off;
     const innerFlush = current.flush;
+    let flushTimer;
+    const flushAfter = (ms) => {
+      flushTimer = setTimeout(() => {
+        innerFlush().catch(off);
+        flushAfter(FLUSH_INTERVAL_MS);
+      }, ms);
+      flushTimer.unref?.();
+    };
+    if (opts.flushIntervalMs === undefined)
+      flushAfter(FIRST_FLUSH_MS);
     current.flush = () => {
       page.settle();
       return innerFlush();
@@ -1036,13 +1082,14 @@
         return;
       page.unbind();
       unbindHide();
-      unbindVitals();
+      vitals.unbind();
       unbindNavigation();
       unbindScroll();
       unbindEngagement();
       unbindForms();
       unbindErrors();
       unbindClicks();
+      clearTimeout(flushTimer);
       innerFlush().catch(off);
       innerClose();
       current = undefined;
