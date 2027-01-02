@@ -1,5 +1,5 @@
-// @slopkit/web-analytics 0.2.1, the IIFE build (dist/sdk.js) of
-// slopkit/analytics packages/web-analytics at 61823c8.
+// @slopkit/web-analytics 0.2.2, the IIFE build (dist/sdk.js) of
+// slopkit/analytics packages/web-analytics at 99070ff.
 // Vendored so the hub serves it from its own assets. Rebuild with
 // `bun run build` in that package and copy dist/sdk.js here.
 (() => {
@@ -251,7 +251,7 @@
   // packages/web-analytics/package.json
   var package_default = {
     name: "@slopkit/web-analytics",
-    version: "0.2.1",
+    version: "0.2.2",
     description: "Browser analytics that wraps @slopkit/analytics",
     type: "module",
     license: "EUPL-1.2",
@@ -574,6 +574,7 @@
   var vitalTypes = [
     "largest-contentful-paint",
     "event",
+    "first-input",
     "layout-shift",
     "paint",
     "navigation"
@@ -587,6 +588,46 @@
       return false;
     }
   }
+  var INP_MIN_MS = 40;
+  var CLS_GAP_MS = 1000;
+  var CLS_GROUP_MS = 5000;
+  function layoutShifts() {
+    let worst = 0;
+    let sum = 0;
+    let first = -Infinity;
+    let last = -Infinity;
+    return {
+      add(shift) {
+        if (shift.hadRecentInput)
+          return;
+        const at = shift.startTime;
+        if (at - last >= CLS_GAP_MS || at - first >= CLS_GROUP_MS) {
+          sum = 0;
+          first = at;
+        }
+        last = at;
+        sum += shift.value;
+        worst = Math.max(worst, sum);
+      },
+      value: () => worst
+    };
+  }
+  function interactions() {
+    const longest = new Map;
+    return {
+      add(event) {
+        if (!event.interactionId && event.entryType !== "first-input")
+          return;
+        const id = event.interactionId ?? 0;
+        longest.set(id, Math.max(longest.get(id) ?? 0, event.duration));
+      },
+      value() {
+        const count = performance.interactionCount ?? 0;
+        const slowest = [...longest.values()].sort((a, b) => b - a);
+        return slowest[Math.min(slowest.length - 1, Math.floor(count / 50))];
+      }
+    };
+  }
   function bindVitals(client) {
     if (typeof PerformanceObserver === "undefined" || typeof document === "undefined" || typeof location === "undefined") {
       return { settle() {}, unbind() {} };
@@ -594,23 +635,22 @@
     const seen = new Set;
     let active = true;
     let lcp;
-    let lcpDone = wasHidden();
+    const cls = layoutShifts();
+    const inp = interactions();
+    let layoutDone = wasHidden();
+    let inpDone = false;
     const loaded = { host: location.host, path: location.pathname };
     const handle = (entries) => {
       for (const entry of entries) {
         try {
           let name;
           let value;
-          let unit = "ms";
           if (entry.entryType === "largest-contentful-paint") {
             lcp = entry.startTime;
-          } else if (entry.entryType === "event") {
-            name = "web.vital.inp";
-            value = entry.duration;
+          } else if (entry.entryType === "event" || entry.entryType === "first-input") {
+            inp.add(entry);
           } else if (entry.entryType === "layout-shift") {
-            name = "web.vital.cls";
-            value = entry.value;
-            unit = "1";
+            cls.add(entry);
           } else if (entry.entryType === "paint" && entry.name === "first-contentful-paint") {
             name = "web.vital.fcp";
             value = entry.startTime;
@@ -620,7 +660,7 @@
           }
           if (name && value !== undefined && !seen.has(name)) {
             seen.add(name);
-            client.metrics.record(name, value, { unit });
+            client.metrics.record(name, value, { unit: "ms" });
           }
         } catch {}
       }
@@ -631,19 +671,30 @@
     });
     for (const type of vitalTypes) {
       try {
-        observer.observe({ type, buffered: true });
+        const options = { type, buffered: true, durationThreshold: INP_MIN_MS };
+        observer.observe(options);
       } catch {}
     }
     return {
       settle() {
-        if (!active || lcpDone)
+        if (!active)
           return;
-        lcpDone = true;
         try {
           handle(observer.takeRecords());
-          if (lcp === undefined)
-            return;
-          client.metrics.record("web.vital.lcp", lcp, { unit: "ms", attributes: loaded });
+          if (!layoutDone) {
+            layoutDone = true;
+            if (lcp !== undefined) {
+              client.metrics.record("web.vital.lcp", lcp, { unit: "ms", attributes: loaded });
+            }
+            if (PerformanceObserver.supportedEntryTypes?.includes("layout-shift")) {
+              client.metrics.record("web.vital.cls", cls.value(), { unit: "1", attributes: loaded });
+            }
+          }
+          const slowest = inpDone ? undefined : inp.value();
+          if (slowest !== undefined) {
+            inpDone = true;
+            client.metrics.record("web.vital.inp", slowest, { unit: "ms", attributes: loaded });
+          }
         } catch {}
       },
       unbind() {
@@ -715,40 +766,47 @@
   }
 
   // packages/web-analytics/src/instrument/engagement.ts
-  function bindEngagement(client, onReset) {
-    if (typeof document === "undefined" || typeof window === "undefined") {
-      return () => {};
+  function bindEngagement(client) {
+    if (typeof document === "undefined" || typeof window === "undefined" || typeof location === "undefined") {
+      return { settle() {}, page() {}, unbind() {} };
     }
     let active = true;
-    let visibleAt = Date.now();
-    const reset = () => {
+    let visibleAt;
+    let shown = { href: "", host: "", path: "" };
+    const begin = () => {
+      shown = { href: location.href, host: location.host, path: location.pathname };
       visibleAt = document.visibilityState === "visible" ? Date.now() : undefined;
     };
-    onReset?.(reset);
-    const record = () => {
+    begin();
+    const settle = () => {
       try {
         if (!active || visibleAt === undefined)
           return;
+        const { host, path } = shown;
         client.metrics.record("web.engagement.ms", Math.max(0, Date.now() - visibleAt), {
-          unit: "ms"
+          unit: "ms",
+          attributes: { host, path }
         });
         visibleAt = undefined;
       } catch {}
     };
     const onVisibilityChange = () => {
-      try {
-        if (document.visibilityState === "hidden")
-          record();
-        else if (visibleAt === undefined)
-          visibleAt = Date.now();
-      } catch {}
+      if (document.visibilityState === "visible" && visibleAt === undefined)
+        visibleAt = Date.now();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", record);
-    return () => {
-      active = false;
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", record);
+    return {
+      settle,
+      page() {
+        if (location.href === shown.href)
+          return;
+        settle();
+        begin();
+      },
+      unbind() {
+        active = false;
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }
 
@@ -1025,9 +1083,11 @@
     const fetchImpl = opts.fetchImpl ?? fetch;
     let page = { settle: off, unbind: off };
     let vitals = { settle: off, unbind: off };
+    let engagement = { settle: off, page: off, unbind: off };
     const unbindHide = bindHide(() => {
       page.settle();
       vitals.settle();
+      engagement.settle();
     });
     current = decorate(createAnalytics({
       host,
@@ -1041,12 +1101,11 @@
     const on = (name) => opts.instruments?.[name] !== false;
     const client = current;
     let resetScroll = () => {};
-    let resetEngagement = () => {};
     if (on("page")) {
       page = bindPage(client, identity.eventContext, () => {
         identity.touchSession();
         resetScroll();
-        resetEngagement();
+        engagement.page();
       });
     }
     if (on("vitals"))
@@ -1055,9 +1114,8 @@
     const unbindScroll = on("scroll") ? bindScroll(client, (reset) => {
       resetScroll = reset;
     }) : off;
-    const unbindEngagement = on("engagement") ? bindEngagement(client, (reset) => {
-      resetEngagement = reset;
-    }) : off;
+    if (on("engagement"))
+      engagement = bindEngagement(client);
     const unbindForms = on("forms") ? bindForms(client) : off;
     const unbindErrors = on("errors") ? bindErrors(client) : off;
     const unbindClicks = on("clicks") ? bindClicks(client, identity) : off;
@@ -1085,7 +1143,7 @@
       vitals.unbind();
       unbindNavigation();
       unbindScroll();
-      unbindEngagement();
+      engagement.unbind();
       unbindForms();
       unbindErrors();
       unbindClicks();
